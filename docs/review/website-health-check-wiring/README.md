@@ -24,6 +24,25 @@ python3 docs/review/website-enquiry-intake/tests/deny-network.py "$(command -v n
 
 `verify-draft.py` checks a comparison containing those two routing edits and the exact backend additions. Run it on that intermediate snapshot. It can pass with the original browser submission logic still in place. Review the completed browser integration separately on the full editable draft.
 
+## Check the server binding offline
+
+The generated `verifiedEnquiry` route keeps CRM disabled. The same server module exports
+`createHealthCheckHandler(client, openFresh)` for isolated composition. The factory
+uses the signed sender and committed MySQL attempt store. Construct it once per
+binding. Each call to `openFresh` must return a new, exclusively owned connection
+to the same website database as the enquiry store. Never supply a shared pool
+connection, request fields or a surrounding transaction. This draft supplies no
+runtime transport, credentials, connection opener or route switch.
+
+Run `sh docs/review/website-health-check-wiring/test-dedicated-receipt.sh /absolute/path/to/@electric-sql/pglite/dist/index.js`
+with installed PGlite, Node 24, Python, Git and libseccomp. The test injects an
+in-process receiver and mock MySQL connections. It checks both email calls precede
+a committed claim and reopens disposable CRM storage. If the claim commit reply
+is lost, expect no transport. If the finish commit reply is lost, reconcile even
+when the website row says sent. Never replay either case. A runtime binding needs
+separate review and authority for its target, identity, transport and rollback.
+Keep the disabled export on rollback and reconcile outstanding references read-only.
+
 ## Check the editable draft before changing its route
 
 Run the read-only preflight on the complete, unwired Airo draft files at a recorded commit. It parses the TypeScript source and tries the route edit in memory. Use this entry point to check the request mapping before applying the route change. It writes no files and never imports the website application. Supply an already-installed TypeScript compiler.

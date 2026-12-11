@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import {readHealthCheckAttempt, submitHealthCheckQuote} from '../website-enquiry-intake/airo/homepage-attempt.mjs';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
-import {registerHooks} from 'node:module';
 import {connect} from 'node:net';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
@@ -30,12 +29,15 @@ try {
   await db.exec(readFileSync(join(archive,'source/website-enquiries.sql'),'utf8'));
 
   // Establish the original two routes and their mock website DB/email boundaries.
-  await import('./separate-backend.test.mjs');
+  const {events} = await import('./separate-backend.test.mjs');
   let unexpectedFetches = 0;
   globalThis.fetch = () => { unexpectedFetches++; throw Error('Unexpected fetch'); };
   const moduleUrl = name => pathToFileURL(resolve('src/server/lib/health-check-intake', name)).href;
   const {createReceiver} = await import(moduleUrl('source/receiver.ts'));
-  const {createQuoteCrmStep} = await import(moduleUrl('airo/attempt/handoff.ts'));
+  const {createHealthCheckHandler, verifiedEnquiry} = await import(
+    pathToFileURL(resolve('src/server/api/health-check/POST.ts')).href);
+  assert.equal(typeof createHealthCheckHandler, 'function', 'Generated sender factory required');
+  const {CLAIM_SQL, FINISH_SQL} = await import(moduleUrl('airo/attempt/mysql-attempt-store.ts'));
   const endpoint = 'https://fixture.invalid/api/website-enquiries';
   const key = 'dedicated-receipt-local-fixture-only';
   const evidence = [];
@@ -55,51 +57,62 @@ try {
     assert.equal(rows[0].submissionId, active.id);
     return rows[0];
   };
-  globalThis.localBinding = createQuoteCrmStep({
-    client:{endpoint, approvedEndpoint:endpoint, key, now:Date.now, async transport(url, init) {
-      active.events.push('transport');
-      const response = await receiver(new Request(url,init));
-      assert.equal(response.status, 201);
-      if (active.loseReply) throw Error('fixture lost the committed reply');
-      return response;
-    }},
-    store:{
-      async claim(id) {
-        assert.equal(id, active.id);
-        const row = await checkedRow();
-        assert.equal(row.crmStatus, 'pending');
-        row.crmStatus = 'uncertain';
-        active.events.push('claim');
-        return true;
+  // Model only the mysql2 connection. Exercise the generated transaction adapter
+  // and keep the UPDATE invisible until commit, even when its reply is lost.
+  async function openFresh() {
+    events.push('open');
+    let phase = 'fresh', operation, next;
+    const row = await checkedRow();
+    return {
+      async beginTransaction() {
+        assert.equal(phase, 'fresh');
+        phase = 'begun';
       },
-      async finish(id, status) {
-        assert.equal(id, active.id);
-        const row = await checkedRow();
-        assert.equal(row.crmStatus, 'uncertain');
-        assert.equal(status, 'sent');
-        row.crmStatus = status;
-        active.events.push('finish');
-        return true;
-      }
-    }
-  });
-  globalThis.recordMail = message => active.events.push(message.to);
-  const mapped = new Map([
-    ['@/server/lib/health-check-intake/airo/attempt/handoff.js','export const finishQuoteCrm=globalThis.localBinding'],
-    ['@/server/email.js','export const sendEmail=globalThis.recordMail']
-  ]);
-  registerHooks({resolve(name,context,next) {
-    return mapped.has(name) ? {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(mapped.get(name))}
-      : next(name,context);
-  }});
-  const {verifiedEnquiry} = await import(pathToFileURL(resolve('src/server/api/health-check/POST.ts')).href+'?fixture-bound');
+      async execute(sql, values) {
+        assert.equal(phase, 'begun');
+        if (sql === CLAIM_SQL) {
+          assert.deepEqual(values, [active.id]);
+          assert.equal(row.crmStatus, 'pending');
+          operation = 'claim';
+          next = 'uncertain';
+        } else {
+          assert.equal(sql, FINISH_SQL);
+          assert.deepEqual(values, ['sent', active.id]);
+          assert.equal(row.crmStatus, 'uncertain');
+          operation = 'finish';
+          next = 'sent';
+        }
+        phase = 'updated';
+        return [{affectedRows:1}, []];
+      },
+      async commit() {
+        assert.equal(phase, 'updated');
+        row.crmStatus = next;
+        phase = 'committed';
+        events.push(operation);
+        if (active.mode === 'lost-' + operation) throw Error('Synthetic lost COMMIT reply');
+      },
+      destroy() { events.push('close'); }
+    };
+  }
+  const client = {endpoint, approvedEndpoint:endpoint, key, now:Date.now, async transport(url, init) {
+    events.push('transport');
+    assert.equal((await checkedRow()).crmStatus, 'uncertain');
+    const response = await receiver(new Request(url,init));
+    assert.equal(response.status, 201);
+    if (active.mode === 'lost-crm') throw Error('fixture lost the committed reply');
+    return response;
+  }};
+  const bound = createHealthCheckHandler(client, openFresh);
+  const absent = createHealthCheckHandler({...client, endpoint:null}, openFresh);
   const answers = {postcode:'TEST', energyType:'fixture energy', contractEnd:'fixture date', annualSpend:'fixture band'};
-  for (const [id,loseReply,loseBrowserReply] of [
-    ['00000000-0000-4000-8000-000000007301',false,false],
-    ['00000000-0000-4000-8000-000000007302',true,false],
-    ['00000000-0000-4000-8000-000000007303',false,true]
-  ]) {
-    active = {id,loseReply,events:[]};
+  for (const [index, mode] of ['success', 'lost-crm', 'lost-browser', 'lost-claim',
+    'lost-finish', 'absent', 'disabled'].entries()) {
+    const id = '00000000-0000-4000-8000-00000000730' + (index + 1);
+    const loseBrowserReply = mode === 'lost-browser';
+    const handler = mode === 'disabled' ? verifiedEnquiry : mode === 'absent' ? absent : bound;
+    events.length = 0;
+    active = {id, mode};
     const res = {status(n){this.code=n;return this;},json(data){this.data=data;return this;}};
     const body = {...answers, source:'health-check-form', businessName:'Fictional company', contactName:'Fixture',
       email:'visitor@example.invalid', sourcePage:'/free-business-energy-health-check'};
@@ -115,7 +128,15 @@ try {
         assert.equal(path, '/api/health-check/quote');
         assert.equal(options.method, 'POST');
         assert.equal(options.redirect, 'error');
-        await verifiedEnquiry({body:JSON.parse(options.body)},res);
+        const log = console.log;
+        try {
+          console.log = (label, data) => {
+            if (label === 'quote.submit.crm_handoff' && data.submissionId === id) events.push(data.outcome);
+          };
+          await handler({body:JSON.parse(options.body)},res);
+        } finally {
+          console.log = log;
+        }
         if (loseBrowserReply) throw Error('fixture lost the website reply');
         return Response.json(res.data, {status:res.code});
       }
@@ -129,19 +150,32 @@ try {
     const expected = loseBrowserReply ? held : {status:'saved', submissionId:id};
     assert.deepEqual(await first, expected);
     assert.deepEqual(readHealthCheckAttempt(storage), expected);
+    assert.deepEqual(await submitHealthCheckQuote(body, dependencies), expected);
     assert.deepEqual(JSON.parse(values.get('feh_hc_attempt')), {submissionId:id, inFlight:true});
     assert.deepEqual(JSON.parse(values.get('feh.health-check.quote.v1')), expected);
     assert.deepEqual([ids, posts, conversions], [1, 1, Number(!loseBrowserReply)]);
     assert.equal(res.code,201);
     assert.deepEqual(res.data,{ok:true, submissionId:id, created:true});
-    assert.deepEqual(active.events, ['owner@example.invalid','visitor@example.invalid','claim','transport',
-      ...(loseReply?[]:['finish'])]);
-    assert.equal((await checkedRow()).crmStatus, loseReply?'uncertain':'sent');
+    const claim = mode !== 'absent' && mode !== 'disabled';
+    const sent = claim && mode !== 'lost-claim';
+    const finish = sent && mode !== 'lost-crm';
+    const outcome = mode === 'disabled' ? 'disabled' : mode === 'absent' ? 'pending'
+      : mode === 'success' || loseBrowserReply ? 'sent' : 'reconcile';
+    assert.deepEqual(events, ['dedicated store','owner@example.invalid','visitor@example.invalid',
+      ...(claim ? ['open','claim','close'] : []), ...(sent ? ['transport'] : []),
+      ...(finish ? ['open','finish','close'] : []), outcome], mode);
+    assert.equal((await checkedRow()).crmStatus, finish ? 'sent' : claim ? 'uncertain' : 'pending', mode);
+    assert.equal(Boolean(active.receipt), sent, mode);
     evidence.push(active);
   }
   await db.close();
   db = await PGlite.create(databaseDir);
   for (const item of evidence) {
+    if (!item.receipt) {
+      const result = await db.query('select 1 from public.website_enquiry_receipts where submission_id=$1', [item.id]);
+      assert.deepEqual(result.rows, [], item.mode);
+      continue;
+    }
     const result = await db.query(`select r.lead_id::text id, l.notes::jsonb->'businessAnswers' answers,
       l.notes::jsonb->>'websiteSubmissionId' ref, l.consent_given consent, l.telephone phone,
       r.payload_sha256=encode(sha256(convert_to(($2::jsonb)::text,'UTF8')),'hex') digest,
@@ -152,7 +186,7 @@ try {
     assert.deepEqual(result.rows,[{id:item.receipt.leadId,answers,ref:item.id,consent:false,phone:null,digest:true,audits:1}]);
   }
   assert.equal(unexpectedFetches, 0);
-  console.log('PASS three dedicated browser cases: overlapping submits, lost CRM reply and lost website reply; all receipts verified after reopening storage');
+  console.log('PASS seven dedicated handler cases, including lost claim and finish acknowledgements, after reopening storage');
 } finally {
   try { await db?.close(); } finally {
     rmSync(work,{force:true,recursive:true});

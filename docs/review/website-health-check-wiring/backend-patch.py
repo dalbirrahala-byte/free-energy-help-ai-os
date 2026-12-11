@@ -28,13 +28,12 @@ def backend_files():
         for patch in (shared / "candidate.patch", shared / "business-answer-store.patch",
                       guards / "row-fidelity.patch", guards / "health-check-reference.patch",
                       Path(__file__).with_name("duplicate-details.patch").resolve(),
-                      Path(__file__).with_name("email-rendering.patch").resolve()):
+                      Path(__file__).with_name("email-rendering.patch").resolve(),
+                      Path(__file__).with_name("committed-sender.patch").resolve()):
             subprocess.run(["git", "apply", "--no-index", str(patch)], cwd=work, check=True)
 
         handler = replace_import((work / "quote-held.ts").read_text(),
                                  "@/server/lib/enquiry-store.js", "@/server/lib/health-check-store.js")
-        handler = replace_import(handler, "@/server/lib/quote-crm-step.js",
-                                 "@/server/lib/health-check-intake/airo/attempt/handoff.js")
         store = replace_import((work / "enquiry-store.candidate.ts").read_text(),
                                "../db/schema.js", "./health-check-table.js")
         store = replace_import(store, "import type { CrmPayload } from './crm-client.js'",
@@ -44,7 +43,9 @@ def backend_files():
             "src/server/lib/health-check-store.ts": store,
             "src/server/lib/health-check-table.ts": (work / "enquiries-schema.ts").read_text(),
         }
-        for name in ("airo/attempt/handoff.ts", "source/client.ts", "source/contract.ts", "source/receiver.ts"):
+        for name in ("airo/attempt/handoff.ts", "airo/attempt/mysql-attempt-store.ts",
+                     "airo/attempt/committed-mysql-store.ts", "source/client.ts",
+                     "source/contract.ts", "source/receiver.ts"):
             # The archived Node sources use .ts specifiers. Airo uses emitted .js paths.
             source = (archive / name).read_text()
             files["src/server/lib/health-check-intake/" + name] = source.replace(".ts';", ".js';")

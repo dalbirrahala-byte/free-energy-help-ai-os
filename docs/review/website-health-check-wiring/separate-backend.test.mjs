@@ -8,7 +8,7 @@ import { wireHealthCheck } from './wire-health-check.mjs';
 assert.deepEqual(Object.keys(process.env), []);
 globalThis.fetch = () => assert.fail('Unexpected transport');
 process.env.NOTIFICATION_RECIPIENT_EMAIL = 'owner@example.invalid';
-const events = [];
+export const events = [];
 let row;
 const sharedStore = {
   saveEnquiry: async input => {
@@ -148,3 +148,38 @@ for (const [index, attribution] of [
   }
 }
 console.log('PASS medium and campaign attribution in both owner email formats');
+
+// Exercise the generated factory in the offline CI job without a database driver.
+const {createHealthCheckHandler} = await import(new URL('./api/health-check/POST.ts', server));
+const endpoint = 'https://fixture.invalid/api/website-enquiries';
+const submissionId = '00000000-0000-4000-8000-000000000420';
+const handler = createHealthCheckHandler({
+  endpoint, approvedEndpoint:endpoint, key:'synthetic-local-receipt-fixture-only', now:Date.now,
+  async transport() { events.push('unexpected transport'); throw Error('No transport expected'); },
+}, async () => ({
+  async beginTransaction() { events.push('begin'); },
+  async execute(sql, args) {
+    assert.match(sql, /SET crm_status = 'uncertain'/);
+    assert.deepEqual(args, [submissionId]);
+    events.push('claim');
+    return [{affectedRows:1}, []];
+  },
+  async commit() {
+    row.crmStatus = 'uncertain';
+    events.push('commit');
+    throw Error('Synthetic lost claim acknowledgement');
+  },
+  destroy() { events.push('close'); },
+}));
+for (const created of [true, false]) {
+  events.length = 0;
+  const res = {status(n){this.code=n;return this;}, json(body){this.body=body;return this;}};
+  await handler({body:{...base, ...answers, submissionId}}, res);
+  assert.equal(res.code, 201);
+  assert.deepEqual(res.body, {ok:true, submissionId, created});
+  assert.equal(row.crmStatus, 'uncertain');
+  assert.deepEqual(events, created
+    ? ['dedicated store','owner@example.invalid','visitor@example.invalid','begin','claim','commit','close']
+    : ['existing dedicated row']);
+}
+console.log('PASS lost claim acknowledgement holds CRM transport and repeat delivery');

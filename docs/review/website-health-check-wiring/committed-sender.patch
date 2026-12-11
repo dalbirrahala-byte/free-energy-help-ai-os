@@ -1,0 +1,37 @@
+--- a/quote-held.ts
++++ b/quote-held.ts
+@@ -18,5 +18,8 @@
+ import { sendEmail } from '@/server/email.js';
+ import { TEL1, TEL1_HREF } from '@/lib/phone.js';
+-import { finishQuoteCrm } from '@/server/lib/quote-crm-step.js';
++import { createQuoteCrmStep, finishQuoteCrm } from '@/server/lib/health-check-intake/airo/attempt/handoff.js';
++import { createCommittedMysqlAttemptStore } from '@/server/lib/health-check-intake/airo/attempt/committed-mysql-store.js';
++import type { OwnedConnection } from '@/server/lib/health-check-intake/airo/attempt/committed-mysql-store.js';
++import type { ClientDependencies } from '@/server/lib/health-check-intake/source/client.js';
+ import {
+   saveEnquiry,
+@@ -79,5 +82,16 @@
+ }
+
+-async function handleForm(req: Request, res: Response, initialCrmStatus: 'excluded' | 'pending') {
++// Server composition only. Neither the form nor the registered handler can
++// supply a transport. One store per binding retains its connection reuse guard.
++export function createHealthCheckHandler(client: ClientDependencies, openFresh: () => Promise<OwnedConnection>) {
++  const handoff = createQuoteCrmStep({
++    client: {...client},
++    store: createCommittedMysqlAttemptStore(openFresh),
++  });
++  return (req: Request, res: Response) => handleForm(req, res, 'pending', handoff);
++}
++
++async function handleForm(req: Request, res: Response, initialCrmStatus: 'excluded' | 'pending',
++                          handoff = finishQuoteCrm) {
+   const body = req.body as QuoteRequestBody;
+
+@@ -312,5 +326,5 @@
+     return res.status(201).json({ ok: true, submissionId, created: true });
+   }
+-  const crmOutcome = await finishQuoteCrm(
++  const crmOutcome = await handoff(
+     submissionId, isNew, row.crmStatus, () => enquiryRowToCrmPayload(row),
+   );
