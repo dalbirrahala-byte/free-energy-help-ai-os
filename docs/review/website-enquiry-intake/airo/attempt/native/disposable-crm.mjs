@@ -16,6 +16,54 @@ import {privateTestSocket} from './private-test-socket.mjs';
 const repo = new URL('../../../../../../', import.meta.url);
 const read = url => readFileSync(url, 'utf8');
 
+// Run only in the empty private cluster, before the CRM tables exist.
+// Force the synthetic owner through a policy without granting any access.
+async function verifyAuditVisibility(tx, query) {
+  const reference = '00000000-0000-4000-8000-000000000871';
+  await tx.unsafe(`
+    savepoint visibility_fixture;
+    set local role pg_database_owner;
+    create table public.website_enquiry_receipts(submission_id uuid primary key, lead_id bigint);
+    create table public.leads(id bigint primary key, lead_source text);
+    create table public.audit_log(correlation_id uuid, action text, entity_type text,
+      entity_id text, result text, metadata jsonb);
+    insert into public.leads values (1, 'Website');
+    alter table public.audit_log enable row level security;
+    alter table public.audit_log force row level security;
+    create policy visible_success on public.audit_log for select using (result = 'success');
+    reset role;
+  `).simple();
+  await tx`insert into public.website_enquiry_receipts values (${reference}::uuid, 1)`;
+  await tx`insert into public.audit_log
+    select submission_id, 'website_enquiry_received', 'lead', '1', 'success',
+      jsonb_build_object('source', 'feh-airo-website', 'submission_id', submission_id)
+    from public.website_enquiry_receipts`;
+
+  async function check(filtered, count, status) {
+    if (filtered) await tx`set local role pg_database_owner`;
+    const [audit] = await tx`select row_security_active('public.audit_log') as filtered,
+      count(*)::int as visible from public.audit_log where correlation_id=${reference}::uuid`;
+    assert.deepEqual({...audit}, {filtered, visible:count});
+    const rows = await tx.unsafe(query, [reference]);
+    assert.deepEqual(rows.map(row => ({...row})), [{receipt_status:status}]);
+    if (filtered) await tx`reset role`;
+  }
+
+  await check(false, 1, 'correlated');
+  await tx`savepoint before_conflict`;
+  await tx`insert into public.audit_log
+    select correlation_id, action, entity_type, entity_id, 'failure', metadata from public.audit_log`;
+  await check(false, 2, 'unconfirmed');
+  await check(true, 1, 'audit_visibility_unconfirmed');
+  await tx`rollback to before_conflict`;
+  await check(true, 1, 'audit_visibility_unconfirmed');
+  await tx`update public.leads set lead_source='Referral'`;
+  await check(false, 1, 'receipt_matches_current_source_differs');
+  await check(true, 1, 'audit_visibility_unconfirmed');
+  await tx`rollback to visibility_fixture`;
+  console.log('# Audit RLS withheld matches for hidden conflict, sole visible audit and edited source');
+}
+
 export async function startCrm(mysqlSocket, postgres, requirePinned) {
   const directory = dirname(privateTestSocket(mysqlSocket));
   const data = join(directory, 'pgdata');
@@ -37,6 +85,8 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
   try {
     const [server] = await admin`select current_setting('listen_addresses') as listen, version() as version`;
     assert.equal(server.listen, '');
+    const referenceQuery = read(new URL('../../../tests/native/receipt-reference.sql', import.meta.url));
+    await admin.begin(tx => verifyAuditVisibility(tx, referenceQuery));
     await admin.unsafe(`
       create schema auth;
       create table auth.users(id uuid primary key);
@@ -251,13 +301,17 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
       console.log('# CRM detail rendered correlated website fields; missing ID and anonymous known-ID reads reached notFound');
       return id;
     }
-    const referenceQuery = read(new URL('../../../tests/native/receipt-reference.sql', import.meta.url));
     async function checkReference(submissionId, expected) {
       await admin.begin('read only', async tx => {
         const rows = await tx.unsafe(referenceQuery, [submissionId]);
         assert.deepEqual(rows.map(row => ({...row})), [{receipt_status:expected}]);
       });
     }
+    // Active audit RLS must not turn a missing table privilege into a normal status.
+    await assert.rejects(admin.begin('read only', async tx => {
+      await tx`set local role authenticated`;
+      await tx.unsafe(referenceQuery, ['00000000-0000-4000-8000-000000000871']);
+    }), {code:'42501'});
     // Fixture-only inspection. Keep both the payload and digest inside the comparison.
     async function inspectReceipt(payload) {
       const receipt = await admin.begin('read only', async tx => {

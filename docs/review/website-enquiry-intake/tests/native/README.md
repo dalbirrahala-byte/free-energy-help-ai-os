@@ -111,11 +111,16 @@ The query returns a single status. A match requires a visible receipt, its linke
 
 | Status | Interpretation and next step |
 | --- | --- |
+| `audit_visibility_unconfirmed` | Audit row security is active for this reader. Hold even if one success is visible. Request a scoped custodian attestation covering all intake audits for the reference. |
 | `correlated` | The evidence matches and the current lead source is Website. Verify the saved fields and CRM screen separately. |
 | `receipt_matches_current_source_differs` | The evidence matches but the current source differs or is null. Hold and investigate the source history without rewriting it. |
 | `unconfirmed` | The evidence is missing, incomplete or inconsistent. Hold and reconcile visibility and provenance. This cannot prove the enquiry was never saved. |
 
 No result authorises replay or clears an uncertain attempt. Row visibility affects every outcome. A custodian must verify the intended target, known reference and sufficient read scope before any hosted lookup. Treat a permissions error as an access blocker. The query omits contact fields, enquiry text, notes and the payload digest. Payload equality, CRM Inbox visibility and both emails require separate evidence.
+
+The visibility guard checks whether row security applies to the current reader. It cannot tell which rows a policy hides. Do not broaden access or disable policies to force a match. A single visible success can coexist with a hidden failure. The status cannot establish absence before a first attempt.
+
+Before loading the CRM migrations, the disposable cluster models a success-only audit policy in a savepoint. It compares complete and filtered reads with a conflicting audit, a single audit and a changed lead source. The fixture rolls back its tables and policy before loading the CRM schema. The migrated schema must still deny the ordinary authenticated role access to the receipt lookup.
 
 The disposable MySQL/PostgreSQL integration fixture runs this same lookup after simulated delivery outcomes, including a lost commit reply. Its final check changes a synthetic lead source, verifies the neighbouring lead still matches and removes the original audit source marker to verify the hold.
 
