@@ -95,7 +95,7 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
     console.log('# Restricted login verified; administrative login remains distinguishable after SET ROLE');
     console.log('# Disposable CRM:', server.version, '63 migrations verified');
 
-    const save = createCommittedPostgresStore(async () => {
+    const openIngestor = async () => {
       const session = open('fixture_ingestor');
       return {
         async query(sql, values = []) {
@@ -104,7 +104,8 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
         },
         end:() => session.end(),
       };
-    });
+    };
+    const save = createCommittedPostgresStore(openIngestor);
     const page = read(new URL('frontend/src/app/leads/page.tsx', repo));
     const columns = page.match(/const LEAD_COLUMNS\s*=\s*"(id, route_id:id::text, [a-z_, ]+)"/)?.[1];
     assert(columns && page.includes('.select(LEAD_COLUMNS)'));
@@ -298,6 +299,6 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
       execFileSync('/usr/bin/python3', ['verify-postgrest.py', binary, directory, ...ids],
         {env:{}, timeout:40000, stdio:'inherit'});
     }
-    return {save, inspectReceipt, verifyLead, verifyAbsent, verifyPostgrest, close};
+    return {save, openIngestor, inspectReceipt, verifyLead, verifyAbsent, verifyPostgrest, close};
   } catch (error) { await close(); throw error; }
 }

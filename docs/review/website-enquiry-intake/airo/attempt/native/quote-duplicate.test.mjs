@@ -278,6 +278,12 @@ try {
     },
   });
   assert.equal(fetches, 0);
+  const {verifyDedicatedRoute} = await import('../../../../website-health-check-wiring/native-route.fixture.mjs');
+  await verifyDedicatedRoute({
+    draft:process.argv[6], owner, visitor, crm, openFresh, readWebsiteState,
+    setEmail:fn => { globalThis.recordEmail = fn; },
+  });
+  assert.equal(fetches, 0);
   await crm.verifyPostgrest(process.argv[4]);
   console.log('ok ' + (4 + cases.length + saveFaults.length) + ' - PostgREST reads exact receipt IDs under CRM RLS');
   console.log('1..' + (4 + cases.length + saveFaults.length));

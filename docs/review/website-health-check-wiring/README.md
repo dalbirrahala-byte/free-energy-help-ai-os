@@ -43,6 +43,26 @@ when the website row says sent. Never replay either case. A runtime binding need
 separate review and authority for its target, identity, transport and rollback.
 Keep the disabled export on rollback and reconcile outstanding references read-only.
 
+### Verify the generated handlers against disposable databases
+
+In the PR #133 native MySQL job, `quote-duplicate.test.mjs` runs
+`native-route.fixture.mjs` after the existing shared form checks. The runner
+applies the website patch and extracts the proposed Next server factory in a
+temporary directory. The test calls both handlers in process. It uses the
+archived browser helper, mock mail, Unix-only MySQL and a restricted login
+to disposable PostgreSQL. It does not start a website or contact a provider.
+
+| PostgreSQL result | Website CRM status | Expected CRM readback |
+| --- | --- | --- |
+| Confirmed commit | sent | One matching lead, receipt and audit |
+| Commit succeeded, database reply lost | uncertain | One matching lead, receipt and audit |
+| Rollback substituted at commit | uncertain | No lead, receipt or audit |
+
+All three cases must keep the website confirmation and both email calls.
+A second click must produce no further POST. An uncertain website row alone
+cannot distinguish rollback from commit. Reconcile by exact reference without
+replaying. The rendered list and detail checks cover local fixtures only.
+
 ## Check the editable draft before changing its route
 
 Run the read-only preflight on the complete, unwired Airo draft files at a recorded commit. It parses the TypeScript source and tries the route edit in memory. Use this entry point to check the request mapping before applying the route change. It writes no files and never imports the website application. Supply an already-installed TypeScript compiler.

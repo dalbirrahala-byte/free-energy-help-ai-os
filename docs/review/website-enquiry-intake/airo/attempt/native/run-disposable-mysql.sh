@@ -69,6 +69,16 @@ cp -- quote-held.ts enquiries-schema.ts enquiry-store.candidate.ts "$candidate/"
 route=$(realpath ../../shared-route)
 (cd "$candidate" && git apply "$route/candidate.patch" && git apply "$route/business-answer-store.patch")
 
+# Build both proposed handlers in a private tree, without registering either route.
+draft="$cache/dedicated"
+wiring=$(realpath ../../../../website-health-check-wiring)
+intake=$(realpath ../../..)
+mkdir -p "$draft/docs/review/website-enquiry-intake"
+cp -R "$intake/source" "$draft/docs/review/website-enquiry-intake/"
+python3 "$intake/tests/deny-network.py" /usr/bin/python3 "$wiring/backend-patch.py" > "$cache/website.patch"
+git -C "$draft" apply --no-index "$cache/website.patch"
+git -C "$draft" apply --no-index --include=frontend/src/lib/website-enquiries/createWebsitePost.ts "$intake/next/next-route.patch"
+
 lib="$cache/root/usr/lib/x86_64-linux-gnu"
 mysql="$cache/root/usr/sbin/mysqld"
 for fixture in mysql.test.mjs committed-store.test.mjs full-schema-committed-store.test.mjs quote-duplicate.test.mjs; do
@@ -91,6 +101,6 @@ for fixture in mysql.test.mjs committed-store.test.mjs full-schema-committed-sto
   fi
   echo "Running $fixture"
   timeout 60s python3 unix-only.py "$lib" "$node_bin" --no-warnings \
-    "$fixture" "$cache/node_modules/mysql2/promise.js" "$run_dir/test.sock" "$cache/postgrest" "$candidate"
+    "$fixture" "$cache/node_modules/mysql2/promise.js" "$run_dir/test.sock" "$cache/postgrest" "$candidate" "$draft"
   cleanup_case
 done
