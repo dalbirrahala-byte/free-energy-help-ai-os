@@ -37,7 +37,8 @@ export function preflight(ts, entry, form) {
   }
   const uuid = declaration('submissionId').initializer;
   if (!method(uuid, 'crypto', 'randomUUID') || uuid.arguments.length) throw Error('Expected browser-generated submissionId');
-  const fd = declaration('fd').initializer;
+  const formData = declaration('fd');
+  const fd = formData.initializer;
   if (!fd || !ts.isNewExpression(fd) || !named(fd.expression, 'FormData')) throw Error('Expected form data');
   const formElement = fd.arguments?.[0];
   const ref = formElement && ts.isNonNullExpression(formElement) ? formElement.expression : formElement;
@@ -49,7 +50,8 @@ export function preflight(ts, entry, form) {
     const p = one(object.properties.filter(p => p.name?.text === key), key + ' property');
     return ts.isShorthandPropertyAssignment(p) ? p.name : p.initializer;
   }
-  const body = declaration('body').initializer;
+  const request = declaration('body');
+  const body = request.initializer;
   for (const key of ['postcode', 'energyType', 'contractEnd', 'annualSpend']) {
     const v = value(body, key);
     if (!method(v, 'fd', 'get') || v.arguments.length !== 1 ||
@@ -57,6 +59,9 @@ export function preflight(ts, entry, form) {
   }
   for (const key of ['submissionId', 'smsConsent']) {
     if (!named(value(body, key), key)) throw Error('Review input mapping for ' + key);
+  }
+  if (body.properties.some(p => ['toJSON', '__proto__'].includes(p.name?.text))) {
+    throw Error('Review custom request serialisation');
   }
   const source = value(body, 'source');
   if (!source || !ts.isStringLiteral(source) || source.text !== 'health-check-form') throw Error('Review form source');
@@ -67,6 +72,19 @@ export function preflight(ts, entry, form) {
   const sent = value(options, 'body');
   if (!verb || !ts.isStringLiteral(verb) || verb.text !== 'POST' || !method(sent, 'JSON', 'stringify') ||
       sent.arguments.length !== 1 || !named(sent.arguments[0], 'body')) throw Error('Review dedicated POST body');
+
+  // A correct initializer alone cannot rule out later edits. Review any use
+  // outside the direct draft pattern, including aliases and nested callbacks.
+  const sms = value(body, 'smsConsent');
+  const permitted = new Set([formData.name, request.name, sms, sent.arguments[0]]);
+  for (const id of find(submit, n => ts.isIdentifier(n) && ['smsConsent', 'body', 'fd'].includes(n.text))) {
+    if (permitted.has(id)) continue;
+    const parent = id.parent;
+    if (ts.isPropertyAssignment(parent) && parent.name === id) continue;
+    if (id.text === 'fd' && ts.isPropertyAccessExpression(parent) && parent.expression === id &&
+        parent.parent.expression === parent && method(parent.parent, 'fd', 'get')) continue;
+    throw Error('Review additional use of ' + id.text + ' in handleSubmit');
+  }
   return wired;
 }
 

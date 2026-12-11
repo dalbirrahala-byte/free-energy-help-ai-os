@@ -23,7 +23,22 @@ test('changes only the destination in the supplied form', () => {
   assert.equal(wired.healthCheckForm, form.replace("'/api/quote'", "'/api/health-check/quote'"));
   assert.ok(wired.entry.includes('app.post("/api/quote", quote__post);'));
 });
+test('explicit SMS property and other direct form reads are allowed', () => {
+  const explicit = form.replace('smsConsent,', "smsConsent: smsConsent, email: fd.get('email'),");
+  assert.equal(preflight(ts, entry, explicit).healthCheckForm,
+    explicit.replace("'/api/quote'", "'/api/health-check/quote'"));
+});
 for (const [name, from, to] of [
+  ['local SMS override', 'const body', 'const smsConsent = override; const body'],
+  ['SMS parameter shadows state', 'handleSubmit()', 'handleSubmit(smsConsent)'],
+  ['SMS reassigned', 'const body', 'smsConsent = override; const body'],
+  ['form answer replaced', 'const body', "fd.set('annualSpend', replacement); const body"],
+  ['form data aliased', 'const body', 'const other = fd; const body'],
+  ['SMS changed after construction', 'try {', 'body.smsConsent = override; try {'],
+  ['body passed to another function', 'try {', 'rewrite(body); try {'],
+  ['answer changed in a callback', 'try {', 'later(() => { body.postcode = replacement; }); try {'],
+  ['custom serialisation', 'smsConsent,', 'smsConsent, toJSON: rewrite,'],
+  ['inherited serialisation', 'smsConsent,', 'smsConsent, __proto__: overrides,'],
   ['different form element', 'formRef.current!', 'otherRef.current!'],
   ['missing browser reference', 'smsConsent, submissionId,', 'smsConsent,'],
   ['unrelated browser reference', 'crypto.randomUUID()', 'cachedReference'],
