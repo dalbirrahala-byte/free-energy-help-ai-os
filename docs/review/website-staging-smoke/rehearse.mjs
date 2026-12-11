@@ -51,24 +51,39 @@ try {
   assert.equal(result.httpStatus, 201);
   assert.equal(receipt.submissionId, payload.submissionId);
   assert.equal(receipt.outcome, 'created');
-  await db.exec('begin read only');
+  const referenceQuery = read('../website-enquiry-intake/tests/native/receipt-reference.sql');
+  async function checkReference(expected) {
+    const { rows } = await db.query(referenceQuery, [payload.submissionId]);
+    assert.deepEqual(rows, [{ receipt_status: expected }]);
+  }
+  await db.exec('begin isolation level repeatable read read only');
+  await checkReference('correlated');
   const matched = await db.query(`
     select r.lead_id::text as id, r.payload_sha256 = encode(sha256(convert_to($2::jsonb::text, 'UTF8')), 'hex') as exact,
       l.lead_source='Website' and l.status='New' and l.company_name=$3 and l.contact_name=$4
       and l.notes::jsonb->>'websiteSubmissionId'=r.submission_id::text
       and l.notes::jsonb->'businessAnswers'=$5::jsonb and l.notes::jsonb->'smsConsentAnswer'='null'::jsonb
-      and l.consent_given is false and l.telephone is null as fields,
-      (select count(*)::int from public.audit_log a where a.correlation_id=r.submission_id
-        and a.action='website_enquiry_received' and a.result='success' and a.entity_type='lead'
-        and a.entity_id=l.id::text and a.metadata->>'source'='feh-airo-website'
-        and a.metadata->>'submission_id'=r.submission_id::text) as audits
+      and l.consent_given is false and l.telephone is null as fields
     from public.website_enquiry_receipts r join public.leads l on l.id=r.lead_id where r.submission_id=$1
   `, [payload.submissionId, payload, payload.businessName, payload.contactName, payload.businessAnswers]);
-  assert.deepEqual(matched.rows, [{ id: receipt.leadId, exact: true, fields: true, audits: 1 }]);
+  assert.deepEqual(matched.rows, [{ id: receipt.leadId, exact: true, fields: true }]);
+  await db.exec('commit');
+
+  // One valid audit cannot excuse another intake audit naming a different lead.
+  await db.exec('begin');
+  await db.query(`
+    insert into public.audit_log(action, entity_type, entity_id, correlation_id, result, metadata)
+    select action, entity_type, (entity_id::bigint + 1)::text, correlation_id, result, metadata
+    from public.audit_log where correlation_id=$1 and action='website_enquiry_received'
+  `, [payload.submissionId]);
+  await checkReference('unconfirmed');
+  await db.exec('rollback');
+  await db.exec('begin read only');
+  await checkReference('correlated');
   await db.exec('commit');
   assert.equal(calls, 1);
   assert.equal(externalCalls, 0);
-  console.log('PASS local only: one signed request, matching committed receipt, one lead, four answers, one audit, zero external calls');
+  console.log('PASS local only: one signed request, matching committed receipt, one lead, four answers, one audit, conflicting audit rejected and rolled back, zero external calls');
 } finally {
   await db.close();
 }
