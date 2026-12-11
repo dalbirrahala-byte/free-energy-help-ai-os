@@ -11,7 +11,8 @@ select case
     and pg_input_is_valid($2::text,'bigint')) is not true then 'hold_reference'
   when exists (
     select 1 from public.leads l
-    where l.id = case when pg_input_is_valid($2::text,'bigint') then ($2::text)::bigint end
+    -- Validate text before casting so the planner cannot fold an invalid constant cast.
+    where l.id = (case when pg_input_is_valid($2::text,'bigint') then $2::text end)::bigint
       and l.lead_source = 'Website'
       and case when pg_input_is_valid(l.notes,'jsonb')
         then l.notes::jsonb->>'websiteSubmissionId' = $1::text else false end
