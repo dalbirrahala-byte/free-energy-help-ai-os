@@ -204,3 +204,24 @@ test('an interrupted second marker write holds the original reference without a 
   assert.deepEqual(await submitHealthCheckQuote(healthBody, deps), {status:'held', submissionId:id});
   assert.deepEqual([trace.ids, trace.posts, trace.analytics], [1, 0, 0]);
 });
+
+for (const [label, prefix] of [
+  ['conflicting reference', '"submissionId":"00000000-0000-4000-8000-000000000136",'],
+  ['escaped duplicate flag', '"creat\\u0065d":false,'],
+  ['conflicting success', '"ok":false,'],
+  ['unique fields', ''],
+]) {
+  test('Health Check website receipt with ' + label, async () => {
+    const {deps, trace} = setup();
+    deps.post = async () => {
+      trace.posts++;
+      return new Response('{' + prefix + '"created":true, "submission\\u0049d":"' + id + '", "ok":true}',
+        {status:201, headers:{'Content-Type':'application/json'}});
+    };
+    const expected = {status:prefix ? 'held' : 'saved', submissionId:id};
+    assert.deepEqual(await submitHealthCheckQuote(healthBody, deps), expected);
+    assert.deepEqual(readHealthCheckAttempt(deps.storage), expected);
+    assert.deepEqual(await submitHealthCheckQuote(healthBody, deps), expected);
+    assert.deepEqual([trace.posts, trace.ids, trace.analytics], [1, 1, prefix ? 0 : 1]);
+  });
+}

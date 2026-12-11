@@ -69,7 +69,12 @@ if (location.search === '?earlier') {
         console.info('fixture-post');
         if (path !== '/api/health-check/quote' || options.method !== 'POST') throw Error('Unexpected route');
         if (location.search === '?lost') throw Error('Synthetic response loss');
-        return Response.json({ok:true, created:true, submissionId:JSON.parse(options.body).submissionId}, {status:201});
+        const {submissionId} = JSON.parse(options.body);
+        if (location.search === '?conflicting') {
+          return new Response('{"created":false,"created":true,"ok":true,"submissionId":"' + submissionId + '"}',
+            {status:201, headers:{'Content-Type':'application/json'}});
+        }
+        return Response.json({ok:true, created:true, submissionId}, {status:201});
       },
       recordConversion() { console.info('fixture-analytics'); }
     }));
@@ -184,7 +189,7 @@ try {
     console.log(`PASS ${version.product} ${mode}: one mock POST, same reference after document reload, zero HTTP(S) requests`);
     await command('Target.closeTarget', {targetId});
   }
-  for (const mode of ['legacy-in-flight', 'legacy-restored', 'lost', 'saved']) {
+  for (const mode of ['legacy-in-flight', 'legacy-restored', 'lost', 'conflicting', 'saved']) {
     const {targetId, page, evaluate, waitFor} = await openTab();
     const beforePosts = posts, beforeConversions = analytics;
     const value = 'document.querySelector("output")?.textContent';
@@ -209,7 +214,7 @@ try {
     } else {
       await click();
       const result = JSON.parse(await evaluate(value));
-      assert.equal(result.status, mode === 'lost' ? 'held' : 'saved');
+      assert.equal(result.status, mode === 'saved' ? 'saved' : 'held');
       id = result.submissionId;
       assert.match(id, /^[0-9a-f-]{36}$/);
       await page('Page.navigate', {url:url + '?earlier'});

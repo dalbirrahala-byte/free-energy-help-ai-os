@@ -97,7 +97,12 @@ async function submitAtPath(path, key, prepare, {storage, newId, post, recordCon
     });
     if (response.status !== 201 || response.redirected ||
         response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return held;
-    const receipt = await response.json();
+    const text = await response.text();
+    // Both quote handlers return only ok, submissionId (UUID) and created.
+    // None contains a colon. Check the three separators before JSON.parse
+    // can silently replace a conflicting field with its last occurrence.
+    if (text.match(/:/g)?.length !== 3) return held;
+    const receipt = JSON.parse(text);
     // An existing reference does not confirm that this form's details were saved.
     if (receipt?.ok !== true || receipt.submissionId !== submissionId || receipt.created !== true)
       return held;
