@@ -1,9 +1,12 @@
 // Only imported after the parent fixture verifies kernel TCP denial.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {connect} from 'node:net';
+import {once} from 'node:events';
 import {createHash} from 'node:crypto';
 import {mkdirSync, readFileSync, readdirSync} from 'node:fs';
 import {dirname, join} from 'node:path';
+import {createReservedOpener} from '../../../source/reserved-session.mjs';
 import {createCommittedPostgresStore} from '../../../source/committed-postgres-store.ts';
 import {loadLeadsFixture} from '../../../tests/ui/load-leads-fixture.mjs';
 import {verifyLeadFormRoutes} from './lead-form-routes.fixture.mjs';
@@ -95,17 +98,26 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
     console.log('# Restricted login verified; administrative login remains distinguishable after SET ROLE');
     console.log('# Disposable CRM:', server.version, '63 migrations verified');
 
-    const openIngestor = async () => {
-      const session = open('fixture_ingestor');
-      return {
-        async query(sql, values = []) {
-          const rows = await session.unsafe(sql, values.map(value => session.typed(value, 25)));
-          return {rows, command:rows.command};
-        },
-        end:() => session.end(),
-      };
-    };
-    const save = createCommittedPostgresStore(openIngestor);
+    // A single-slot pool alone can reconnect between SELECT and COMMIT.
+    const save = createCommittedPostgresStore(createReservedOpener(
+      () => open('fixture_ingestor'),
+      async session => {
+        assert.deepEqual(await inspectAccess(session), expectedAccess);
+        return true;
+      },
+    ));
+
+    // The generated binding supplies its own eligibility query. Keep the
+    // destination and login fixed even when it expects a different identity.
+    function fixtureClient(options, onSocket) {
+      return postgres({...options, host:directory, user:'fixture_ingestor', database:'postgres',
+        ssl:false, async socket() {
+          const socket = connect({path:join(directory, '.s.PGSQL.5432')});
+          await once(socket, 'connect');
+          onSocket(socket);
+          return socket;
+        }});
+    }
     const page = read(new URL('frontend/src/app/leads/page.tsx', repo));
     const columns = page.match(/const LEAD_COLUMNS\s*=\s*"(id, route_id:id::text, [a-z_, ]+)"/)?.[1];
     assert(columns && page.includes('.select(LEAD_COLUMNS)'));
@@ -299,6 +311,6 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
       execFileSync('/usr/bin/python3', ['verify-postgrest.py', binary, directory, ...ids],
         {env:{}, timeout:40000, stdio:'inherit'});
     }
-    return {save, openIngestor, inspectReceipt, verifyLead, verifyAbsent, verifyPostgrest, close};
+    return {save, fixtureClient, inspectReceipt, verifyLead, verifyAbsent, verifyPostgrest, close};
   } catch (error) { await close(); throw error; }
 }

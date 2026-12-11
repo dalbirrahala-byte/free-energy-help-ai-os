@@ -47,18 +47,23 @@ Keep the disabled export on rollback and reconcile outstanding references read-o
 
 In the PR #133 native MySQL job, `quote-duplicate.test.mjs` runs
 `native-route.fixture.mjs` after the existing shared form checks. The runner
-applies the website patch and extracts the proposed Next server factory in a
-temporary directory. The test calls both handlers in process. It uses the
+applies the website patch and extracts the proposed Next factory and
+PostgreSQL binding in a temporary directory. The test calls both handlers in process. It uses the
 archived browser helper, mock mail, Unix-only MySQL and a restricted login
-to disposable PostgreSQL. It does not start a website or contact a provider.
+to disposable PostgreSQL. It checks the TLS options before substituting a
+private Unix socket. The pinned driver, reserved session, eligibility query
+and transaction store run together. This check cannot verify hosted TLS,
+deployed credentials or actual Inbox access.
 
 | PostgreSQL result | Website CRM status | Expected CRM readback |
 | --- | --- | --- |
 | Confirmed commit | sent | One matching lead, receipt and audit |
 | Commit succeeded, database reply lost | uncertain | One matching lead, receipt and audit |
 | Rollback substituted at commit | uncertain | No lead, receipt or audit |
+| Connection closed after intake SELECT | uncertain | No lead, receipt or audit |
+| Database or login mismatch, or asynchronous commit | uncertain | Eligibility query only, no intake transaction |
 
-All three cases must keep the website confirmation and both email calls.
+All seven cases must keep the website confirmation and both email calls.
 A second click must produce no further POST. An uncertain website row alone
 cannot distinguish rollback from commit. Reconcile by exact reference without
 replaying. The rendered list and detail checks cover local fixtures only.

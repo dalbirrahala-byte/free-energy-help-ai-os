@@ -1,15 +1,68 @@
 // Loaded only by the Unix-socket native fixture. No registered routes or real mail.
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
 import {registerHooks} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {submitHealthCheckQuote} from '../website-enquiry-intake/airo/homepage-attempt.mjs';
 
+// Only the extracted binding's postgres import resolves here. Observe the real
+// driver on the fixture socket without changing the generated SQL or credentials.
+let openClient;
+export default function fixtureDriver(options) {
+  return openClient(options);
+}
+
+function observeClient(crm, options, mode, events) {
+  assert.equal(options.host, 'writer.fixture.invalid');
+  assert.deepEqual(options.ssl, {servername:options.host, rejectUnauthorized:true});
+  assert.equal(options.max, 1);
+  let wire;
+  const connection = mode === 'async-commit'
+    ? {...options.connection, synchronous_commit:'off'} : options.connection;
+  const client = crm.fixtureClient({...options, connection}, socket => {
+    events.push('socket');
+    wire = socket;
+  });
+  return {
+    async reserve() {
+      const session = await client.reserve();
+      async function observed(...args) {
+        const rows = await session(...args);
+        events.push(rows[0].eligible === true ? 'eligible' : 'ineligible');
+        return rows;
+      }
+      observed.typed = session.typed;
+      observed.release = () => session.release();
+      observed.unsafe = async (sql, values) => {
+        const finish = sql === 'COMMIT';
+        const result = await session.unsafe(finish && mode === 'rollback' ? 'ROLLBACK' : sql, values);
+        events.push(result.command);
+        if (finish && mode === 'lost-commit') throw Error('Synthetic COMMIT reply loss');
+        if (result.command === 'SELECT' && mode === 'disconnect') {
+          // Drop the actual Unix stream after the provisional receipt, before COMMIT.
+          const closed = once(wire, 'close');
+          wire.destroy();
+          await closed;
+          events.push('disconnected');
+        }
+        return result;
+      };
+      return observed;
+    },
+    async end(settings) { await client.end(settings); events.push('closed'); },
+  };
+}
+
 export async function verifyDedicatedRoute({draft, owner, visitor, crm, openFresh, readWebsiteState, setEmail}) {
   const root = pathToFileURL(draft + '/');
   const src = new URL('src/', root);
+  const binding = new URL('frontend/src/lib/website-enquiries/createPostgresWebsitePost.ts', root);
   // Resolve the generated Airo imports without replacing the handoff or either
   // transaction store. The parent supplies the disposable DB and mail aliases.
   const hooks = registerHooks({resolve(name, context, next) {
+    if (context.parentURL === binding.href && name === 'postgres') {
+      return {shortCircuit:true, url:import.meta.url};
+    }
     if (context.parentURL?.startsWith(src.href) && name.endsWith('.js')) {
       if (name.startsWith('@/server/lib/health-check-')) {
         return {shortCircuit:true, url:new URL(name.slice(2, -3) + '.ts', src).href};
@@ -22,31 +75,26 @@ export async function verifyDedicatedRoute({draft, owner, visitor, crm, openFres
   }});
   try {
     const {createHealthCheckHandler} = await import(new URL('server/api/health-check/POST.ts', src));
-    const {createWebsitePost} = await import(new URL('frontend/src/lib/website-enquiries/createWebsitePost.ts', root));
+    const {createPostgresWebsitePost} = await import(binding);
     const endpoint = 'https://fixture.invalid/api/website-enquiries';
     const key = 'synthetic-dedicated-route-fixture-only';
-    const now = () => 1800000000000;
+    const now = Date.now;
     const answers = {postcode:'AA1 1AA', energyType:'both', contractEnd:'fixture date', annualSpend:'fixture band'};
-    for (const [index, mode] of ['confirmed', 'lost-commit', 'rollback'].entries()) {
+    const denied = ['wrong-db', 'wrong-login', 'async-commit'];
+    const cases = ['confirmed', 'lost-commit', 'rollback', 'disconnect', ...denied];
+    for (const [index, mode] of cases.entries()) {
       const submissionId = '00000000-0000-4000-8000-00000000736' + index;
       const body = {source:'health-check-form', businessName:'Synthetic dedicated ' + index,
         contactName:'Fixture contact', email:visitor, sourcePage:'/business-energy-health-check', ...answers};
       const events = [];
       setEmail(message => { events.push(message.to); });
-      const receiver = createWebsitePost({key, now, async openFresh() {
-        const session = await crm.openIngestor();
-        return {
-          async query(sql, values) {
-            // Use the server's actual command tag, including the negative case.
-            const finish = sql === 'COMMIT';
-            const result = await session.query(finish && mode === 'rollback' ? 'ROLLBACK' : sql, values);
-            events.push(result.command);
-            if (finish && mode === 'lost-commit') throw Error('Synthetic COMMIT reply loss');
-            return result;
-          },
-          async end() { await session.end(); events.push('closed'); },
-        };
-      }});
+      openClient = options => observeClient(crm, options, mode, events);
+      const receiver = createPostgresWebsitePost({
+        key, hostname:'writer.fixture.invalid', port:5432,
+        database:mode === 'wrong-db' ? 'other_fixture' : 'postgres',
+        writer:mode === 'wrong-login' ? 'other_writer' : 'fixture_ingestor',
+        password:async () => { events.push('unexpected password request'); throw Error('No credentials'); },
+      });
       let payload, responseBody, before;
       const handler = createHealthCheckHandler({endpoint, approvedEndpoint:endpoint, key, now,
         async transport(url, init) {
@@ -74,8 +122,11 @@ export async function verifyDedicatedRoute({draft, owner, visitor, crm, openFres
       assert.deepEqual(await submitHealthCheckQuote(body, browser), saved);
       assert.deepEqual(await submitHealthCheckQuote(body, browser), saved);
       const confirmed = mode === 'confirmed';
-      assert.deepEqual(events, ['/api/health-check/quote', owner, visitor, 'transport', 'BEGIN', 'SELECT',
-        mode === 'rollback' ? 'ROLLBACK' : 'COMMIT', 'closed', confirmed ? 201 : 503]);
+      const rejected = denied.includes(mode);
+      const finish = mode === 'disconnect' ? 'disconnected' : mode === 'rollback' ? 'ROLLBACK' : 'COMMIT';
+      assert.deepEqual(events, ['/api/health-check/quote', owner, visitor, 'transport', 'socket',
+        ...(rejected ? ['ineligible'] : ['eligible', 'BEGIN', 'SELECT', finish]),
+        'closed', confirmed ? 201 : 503], mode);
       const held = {owner_email_status:'sent', visitor_email_status:'sent', crm_status:'uncertain'};
       assert.deepEqual(before, [held]);
       assert.deepEqual(await readWebsiteState(submissionId), [{...held, crm_status:confirmed ? 'sent' : 'uncertain'}]);
@@ -83,7 +134,7 @@ export async function verifyDedicatedRoute({draft, owner, visitor, crm, openFres
       assert.deepEqual(payload.businessAnswers, answers);
       assert.equal(payload.smsConsent, null);
       if (!confirmed) assert.deepEqual(responseBody, {error:'receipt_unavailable'});
-      if (mode === 'rollback') {
+      if (!confirmed && mode !== 'lost-commit') {
         await crm.verifyAbsent(submissionId);
       } else {
         const leadId = await crm.verifyLead({...body, submissionId, businessAnswers:answers});
@@ -93,6 +144,7 @@ export async function verifyDedicatedRoute({draft, owner, visitor, crm, openFres
       console.log('# Dedicated native route ' + mode + ' verified with one website POST and one CRM attempt');
     }
   } finally {
+    openClient = undefined;
     hooks.deregister();
   }
 }

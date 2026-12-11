@@ -79,6 +79,7 @@ python3 "$intake/tests/deny-network.py" /usr/bin/python3 "$wiring/backend-patch.
 git -C "$draft" apply --no-index "$cache/website.patch"
 git -C "$draft" apply --no-index --include=frontend/src/lib/website-enquiries/createWebsitePost.ts "$intake/next/next-route.patch"
 
+git -C "$draft" apply --no-index --include=frontend/src/lib/website-enquiries/createPostgresWebsitePost.ts "$intake/next/postgres-binding.patch"
 lib="$cache/root/usr/lib/x86_64-linux-gnu"
 mysql="$cache/root/usr/sbin/mysqld"
 for fixture in mysql.test.mjs committed-store.test.mjs full-schema-committed-store.test.mjs quote-duplicate.test.mjs; do
