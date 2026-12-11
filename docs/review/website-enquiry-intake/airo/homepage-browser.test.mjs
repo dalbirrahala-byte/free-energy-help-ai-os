@@ -60,6 +60,15 @@ if (location.search === '?earlier') {
     if (sessionStorage.getItem(key) === null) console.info('fixture-post');
     button.dataset.finished = 'yes';
   };
+} else if (location.search === '?rollback') {
+  // Proposed guard for the rollback form. The original form's submit is a signal only.
+  paint(readHealthCheckAttempt(sessionStorage));
+  button.onclick = () => {
+    const attempt = readHealthCheckAttempt(sessionStorage);
+    paint(attempt);
+    if (attempt.status === 'ready') console.info('fixture-post');
+    button.dataset.finished = 'yes';
+  };
 } else {
   paint(readHealthCheckAttempt(sessionStorage));
   button.onclick = async () => {
@@ -230,6 +239,47 @@ try {
     console.log(`PASS ${version.product} Health Check ${mode}: same reference and no repeat POST`);
     await command('Target.closeTarget', {targetId});
   }
+  const submissionId = '00000000-0000-4000-8000-000000007352';
+  const held = {status:'held', submissionId};
+  const saved = {status:'saved', submissionId};
+  const legacy = {inFlight:false, submissionId};
+  const ready = {status:'ready'};
+  const receiptKey = 'feh.health-check.quote.v1';
+  const legacyKey = 'feh_hc_attempt';
+  const cases = [
+    {view:'earlier', key:receiptKey, record:held, expected:ready},
+    {view:'earlier', key:receiptKey, record:saved, expected:ready},
+    {view:'rollback', key:receiptKey, record:held, expected:held},
+    {view:'rollback', key:receiptKey, record:saved, expected:saved},
+    {view:'rollback', key:legacyKey, record:legacy, expected:held},
+    {view:'rollback', key:receiptKey, record:held, expected:held, late:true},
+    {view:'rollback', expected:ready},
+  ];
+  for (const {view, key, record, expected, late} of cases) {
+    const {targetId, page, evaluate, waitFor} = await openTab();
+    const url = pathToFileURL(healthHtml).href;
+    const output = 'document.querySelector("output")?.textContent';
+    const beforePosts = posts, beforeConversions = analytics;
+    await page('Page.navigate', {url});
+    await waitFor(`${output} === ${JSON.stringify(JSON.stringify(ready))}`);
+    const seed = () => evaluate(`sessionStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(record))})`);
+    if (record && !late) await seed();
+    await page('Page.navigate', {url:url + '?' + view});
+    const restored = late ? ready : expected;
+    await waitFor(`location.search === ${JSON.stringify('?' + view)} && ${output} === ${JSON.stringify(JSON.stringify(restored))}`);
+    if (late) await seed();
+    await evaluate('document.querySelector("button").click()');
+    await waitFor('document.querySelector("button")?.dataset.finished === "yes"');
+    assert.deepEqual(JSON.parse(await evaluate(output)), expected);
+    assert.equal(posts - beforePosts, Number(expected.status === 'ready'));
+    assert.equal(analytics, beforeConversions);
+    assert.equal(await evaluate('sessionStorage.length'), Number(Boolean(record)));
+    if (record) assert.equal(await evaluate(`sessionStorage.getItem(${JSON.stringify(key)})`), JSON.stringify(record));
+    assert.equal(httpRequests, 0);
+    assert.equal(exceptions, 0);
+    await command('Target.closeTarget', {targetId});
+  }
+  console.log(`PASS ${version.product} rollback: two earlier-form controls, five two-key checks including late hold and clean tab`);
 } finally {
   if (child.exitCode === null) child.kill();
   await closed;

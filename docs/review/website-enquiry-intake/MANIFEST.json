@@ -47,7 +47,7 @@
     "airo/attempt/regression.tap": "157e4550c5c71d68294e1f34ff9ebbd65e8bb3fb9c6fd54768abc624eda725cb",
     "airo/homepage-attempt.mjs": "173a32e467d5ecbcfd7029e2906a84c436005740173bec88976b4514ce0dbfaa",
     "airo/homepage-attempt.test.mjs": "842e73deb5243bfe1c60b8aaa1593a46a4a455fe3289b59b3b09af7a927f6f5e",
-    "airo/homepage-browser.test.mjs": "016b6d5afac9d0982209ed8a4a533e97682738e2c9cc1594ae194c5b7118d37d",
+    "airo/homepage-browser.test.mjs": "5be5c315abf67d825193eb8db7c188268bb4dfe9b722fa6902daa3f746b8297d",
     "airo/public-form-handoff.mjs": "d11aaa9b1f5e263356756d7a456be04363856af610c8558a370865f75f1c8902",
     "airo/quote-POST.ts": "25219749b68dd6c3b4efd8d79a70ca9377e6e14a68b23f1e3dcd02f1c4680893",
     "airo/quote-composition.tap": "20d15131e78423a36b9dbd5936afccb9a84298ba9d6a8f5f31b3d06697678fc6",
