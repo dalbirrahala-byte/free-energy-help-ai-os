@@ -328,6 +328,57 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
       await checkReference(payload.submissionId, receipt ? 'correlated' : 'unconfirmed');
       return receipt;
     }
+    const fieldsQuery = read(new URL('docs/review/website-staging-smoke/current-fields.sql', repo));
+    await assert.rejects(admin.begin('read only', async tx => {
+      await tx`set local role authenticated`;
+      await tx.unsafe(fieldsQuery, ['00000000-0000-4000-8000-000000000871', '0'.repeat(64)]);
+    }), {code:'42501'});
+    // Derive the expected digest from the saved website row, never the CRM receipt.
+    async function verifySavedFields(payload, leadId, changeDuringRead) {
+      const {submissionId} = payload;
+      const [expected] = await admin`select
+        encode(sha256(convert_to(${admin.json(payload)}::jsonb::text, 'UTF8')), 'hex') as digest`;
+      const match = 'original_and_current_payload_fields_match';
+      async function compare(receipt, fields, betweenReads) {
+        await admin.begin('isolation level repeatable read read only', async tx => {
+          const ids = await tx`select lead_id::text as id from public.website_enquiry_receipts
+            where submission_id=${submissionId}::uuid`;
+          assert.deepEqual(ids.map(row => row.id), [leadId]);
+          const refs = await tx.unsafe(referenceQuery, [submissionId]);
+          assert.deepEqual(refs.map(row => ({...row})), [{receipt_status:receipt}]);
+          if (betweenReads) await betweenReads();
+          const rows = await tx.unsafe(fieldsQuery, [submissionId, expected.digest]);
+          assert.deepEqual(rows.map(row => ({...row})), [{status:fields}]);
+        });
+      }
+      await compare('correlated', match);
+      console.log('# Saved MySQL row matched CRM fields, lead ID and audit in one snapshot');
+      if (!changeDuringRead) return;
+
+      // Disposable negative control. Neither side of the concurrent commit
+      // satisfies both checks. Combining results from different snapshots would.
+      const editor = open('postgres');
+      try {
+        const missing = await editor`update public.leads
+          set notes=(notes::jsonb #- '{businessAnswers,annualSpend}')::text
+          where id=${leadId}::bigint and notes::jsonb->>'websiteSubmissionId'=${submissionId}
+          returning 1`;
+        assert.equal(missing.length, 1);
+        await compare('correlated', 'current_fields_differ', () => editor.begin(async tx => {
+          const restored = await tx`update public.leads set notes=jsonb_set(notes::jsonb,
+            '{businessAnswers,annualSpend}', to_jsonb(${payload.businessAnswers.annualSpend}::text))::text
+            where id=${leadId}::bigint returning 1`;
+          assert.equal(restored.length, 1);
+          const incomplete = await tx`update public.audit_log set metadata=metadata-'source'
+            where correlation_id=${submissionId}::uuid and action='website_enquiry_received' returning 1`;
+          assert.equal(incomplete.length, 1);
+        }));
+        await compare('unconfirmed', match);
+        console.log('# One snapshot rejected missing annual spend, next rejected incomplete audit after concurrent commit');
+      } finally {
+        await editor.end();
+      }
+    }
     async function verifyAbsent(submissionId) {
       await checkReference(submissionId, 'unconfirmed');
       const [counts] = await admin`select
@@ -451,6 +502,6 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
       await checkReference(reference, 'unconfirmed');
       console.log('# Read-only receipt lookup distinguishes edited source, adjacent lead and incomplete audit');
     }
-    return {save, fixtureClient, inspectReceipt, verifyLead, verifyAbsent, verifyPostgrest, close};
+    return {save, fixtureClient, inspectReceipt, verifySavedFields, verifyLead, verifyAbsent, verifyPostgrest, close};
   } catch (error) { await close(); throw error; }
 }

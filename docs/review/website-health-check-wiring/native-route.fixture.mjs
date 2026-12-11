@@ -175,7 +175,7 @@ export async function verifyDedicatedRoute({draft, owner, visitor, crm, openFres
         assert.equal(rows.length, 1);
         const reconstructed = enquiryRowToCrmPayload(rows[0]);
         assert.deepEqual(reconstructed, payload);
-        assert.deepEqual(await crm.inspectReceipt(reconstructed), {matches:true, linked:true, audits:1});
+        await crm.verifySavedFields(reconstructed, leadId, failMail === visitor);
         if (confirmed) assert.deepEqual(responseBody, {version:1, submissionId, outcome:'created', leadId});
       }
       if (failMail === visitor) {

@@ -78,6 +78,15 @@ mock email calls. Two more cases check what happens when mail fails.
 | Owner notification fails | HTTP 500 with the saved reference. Keep the browser hold and skip visitor mail. | No CRM attempt. The pending row does not authorise a retry. |
 | Visitor acknowledgement fails and the CRM commit reply is lost | HTTP 201 confirms the website save. Owner status is sent and visitor status is failed. | Keep CRM status uncertain. Reconstruct the payload from the saved MySQL row and check its digest, linked lead and audit against the same reference. |
 
+For each committed Health Check, the disposable test derives the expected digest
+from the saved MySQL row. It checks the exact lead ID, receipt, audit and
+[current fields](../website-staging-smoke/current-fields.sql) in one fresh
+read-only snapshot. After verifying the combined visitor failure and lost reply,
+it removes the fictional annual spend. A separate connection restores that
+answer and invalidates the audit in a single commit between the two checks.
+The first snapshot must flag the missing answer and the next must flag the
+incomplete audit. These edits belong only in the disposable test cluster.
+
 Both an overlapping click and a later click must produce no further POST.
 A matching receipt cannot prove mail delivery or clear a hold. Reconcile
 each outcome separately without replay. The rendered list and detail
