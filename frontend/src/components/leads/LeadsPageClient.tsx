@@ -241,7 +241,7 @@ export function LeadsPageClient({
                     <tr>
                       <td colSpan={13} className="px-5 py-12 text-center text-slate-500">
                         {crmLeads.length === 0
-                          ? "No CRM leads in Supabase yet."
+                          ? "No CRM leads are visible to you here."
                           : "No leads to work right now — rejected leads are hidden. Use \"Show rejected leads\" to view them."}
                       </td>
                     </tr>

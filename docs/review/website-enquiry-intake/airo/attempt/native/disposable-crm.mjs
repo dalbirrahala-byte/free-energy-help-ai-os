@@ -238,8 +238,16 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
     const unavailable = renderList([], true);
     assert(unavailable.includes('CRM leads could not be loaded from Supabase.'));
     assert(unavailable.includes('data-fixture-local-panel'));
-    assert(!unavailable.includes('No CRM leads in Supabase yet.'));
+    const emptyMessage = 'No CRM leads are visible to you here.';
+    assert(!unavailable.includes(emptyMessage));
+    assert(renderList([{qualification_classification:'Reject'}]).includes('rejected leads are hidden'));
     assert(!unavailable.includes('Show rejected leads'));
+
+    const visibilityQuery = read(new URL('../../../tests/native/lead-visibility.sql', import.meta.url));
+    async function checkVisibility(tx, reference, id, expected) {
+      const rows = await tx.unsafe(visibilityQuery, [reference, id]);
+      assert.deepEqual(rows.map(row => ({...row})), [{lead_visibility:expected}]);
+    }
 
     async function verifyLead(body) {
       const receipts = await admin`select lead_id::text as id from public.website_enquiry_receipts where submission_id=${body.submissionId}`;
@@ -249,6 +257,7 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
         await tx`set local role authenticated`;
         await tx`select set_config('request.jwt.claim.sub', ${readerId}, true)`;
         await verifyAccess(tx, 'authenticated', readerId);
+        await checkVisibility(tx, body.submissionId, id, 'reference_visible');
         const [reader] = await tx`select role, public.user_can_write() as can_write
           from public.user_roles where id = auth.uid()`;
         assert.deepEqual({...reader}, {role:'read_only', can_write:false});
@@ -288,11 +297,13 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
       await admin.begin('read only', async tx => {
         await tx`set local role anon`;
         await verifyAccess(tx, 'anon', null);
+        await checkVisibility(tx, body.submissionId, id, 'visibility_unconfirmed');
         assert.equal(await renderDetail(tx, id), null, 'Anonymous role must not see the known lead ID');
         const anonymousRows = await listLeads(tx);
         assert.equal(anonymousRows.length, 0);
         const html = renderList(anonymousRows);
-        assert(html.includes('No CRM leads in Supabase yet.'));
+        assert(html.includes(emptyMessage));
+        assert(!html.includes('No CRM leads in Supabase yet.'));
         assert.doesNotMatch(html, /href="\/leads\/\d+"/);
       });
       const audits = await admin`select entity_id from public.audit_log where correlation_id=${body.submissionId} and action='website_enquiry_received'`;
@@ -466,8 +477,15 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
       await admin.begin('read only', async tx => {
         await tx`set local role authenticated`;
         await tx`select set_config('request.jwt.claim.sub', ${readerId}, true)`;
+        await checkVisibility(tx, references[0], ids[1], 'visibility_unconfirmed');
+        await checkVisibility(tx, references[0], '9007199254740994', 'visibility_unconfirmed');
+        await checkVisibility(tx, null, ids[0], 'hold_reference');
+        for (const invalid of [null, '0' + ids[0], '9223372036854775808']) {
+          await checkVisibility(tx, references[0], invalid, 'hold_reference');
+        }
         const list = renderList(await listLeads(tx));
         for (const [index, id] of ids.entries()) {
+          await checkVisibility(tx, references[index], id, 'reference_visible');
           const matching = (list.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g) ?? [])
             .filter(row => row.includes(`href="/leads/${id}"`));
           assert.equal(matching.length, 1);
@@ -484,6 +502,15 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
         await tx`set local role anon`;
         for (const id of ids) assert.equal(await renderDetail(tx, id), null);
       });
+      await admin.begin('read only', tx => checkVisibility(tx, references[0], ids[0], 'hold_context'));
+      for (const mode of ['read write', 'isolation level repeatable read read only']) {
+        await admin.begin(mode, async tx => {
+          await tx`set local role authenticated`;
+          await tx`select set_config('request.jwt.claim.sub', ${readerId}, true)`;
+          await checkVisibility(tx, references[0], ids[0], 'hold_context');
+        });
+      }
+      console.log('# Lead visibility matched three exact IDs under RLS and held mismatches, absence, invalid inputs and unsuitable sessions');
       console.log('# CRM list links and read-only detail pages retain all three exact receipt IDs');
       execFileSync('/usr/bin/python3', ['verify-postgrest.py', binary, directory, ...ids],
         {env:{}, timeout:40000, stdio:'inherit'});
