@@ -40,12 +40,17 @@ try {
   assert.ok(start > 0 && end > start);
   await db.exec(fixture.slice(start, end));
   await db.exec(read('../website-enquiry-intake/source/website-enquiries.sql'));
+  const priorQuery = read('../website-enquiry-intake/tests/native/prior-evidence.sql');
+  async function checkPrior(expected) {
+    const { rows } = await db.query(priorQuery, [payload.submissionId]);
+    assert.deepEqual(rows, [{ reference_check: expected }]);
+  }
   await db.exec('begin read only');
+  await checkPrior('no_receipt_or_audit_in_snapshot');
   const before = await db.query(`
-    select not exists (select 1 from public.website_enquiry_receipts where submission_id=$1) as absent,
-      encode(sha256(convert_to($2::jsonb::text, 'UTF8')), 'hex')=$3 as matches
-  `, [payload.submissionId, payload, receiptHash]);
-  assert.deepEqual(before.rows, [{ absent: true, matches: true }], 'Check reserved receipt and PostgreSQL digest');
+    select encode(sha256(convert_to($1::jsonb::text, 'UTF8')), 'hex')=$2 as matches
+  `, [payload, receiptHash]);
+  assert.deepEqual(before.rows, [{ matches: true }], 'Check reserved PostgreSQL digest');
   await db.exec('commit');
   const receive = createReceiver({ key, now: time, async save(body) {
     const saved = await db.query('select public.ingest_website_enquiry($1) as receipt', [body]);
@@ -69,7 +74,13 @@ try {
     const { rows } = await db.query(referenceQuery, [payload.submissionId]);
     assert.deepEqual(rows, [{ receipt_status: expected }]);
   }
+  const currentQuery = read('./current-fields.sql');
+  async function checkFields(expected) {
+    const { rows } = await db.query(currentQuery, [payload.submissionId, receiptHash]);
+    assert.deepEqual(rows, [{ status: expected }]);
+  }
   await db.exec('begin isolation level repeatable read read only');
+  await checkFields('original_and_current_payload_fields_match');
   await checkReference('correlated');
   const matched = await db.query(`
     select r.lead_id::text as id, r.payload_sha256 = $2 as exact,
@@ -82,6 +93,13 @@ try {
   assert.deepEqual(matched.rows, [{ id: receipt.leadId, exact: true, fields: true }]);
   await db.exec('commit');
 
+  // A correlated receipt still points to the same lead after a contact edit.
+  await db.exec('begin');
+  await db.query("update public.leads set email='changed@example.invalid' where id=$1::bigint", [receipt.leadId]);
+  await checkReference('correlated');
+  await checkFields('current_fields_differ');
+  await db.exec('rollback');
+
   // One valid audit cannot excuse another intake audit naming a different lead.
   await db.exec('begin');
   await db.query(`
@@ -92,11 +110,13 @@ try {
   await checkReference('unconfirmed');
   await db.exec('rollback');
   await db.exec('begin read only');
+  await checkPrior('hold_prior_evidence');
+  await checkFields('original_and_current_payload_fields_match');
   await checkReference('correlated');
   await db.exec('commit');
   assert.equal(calls, 1);
   assert.equal(externalCalls, 0);
-  console.log('PASS local only: one signed request, matching committed receipt, one lead, four answers, one audit, conflicting audit rejected and rolled back, zero external calls');
+  console.log('PASS local only: one signed request, matching committed receipt, one lead, four answers, one audit, contact drift and audit conflict detected and rolled back, prior evidence held, zero external calls');
 } finally {
   await db.close();
 }

@@ -41,3 +41,9 @@ Use the [status-only query](../website-enquiry-intake/tests/native/prior-evidenc
 | `no_receipt_or_audit_in_snapshot` | Neither row was visible and no matching lock was observed. Check the independent ledger and exclusive assignment. This result alone never permits a request. |
 
 The lock check follows the reviewed ingestion function’s UUID hash. A collision can cause a conservative hold. Lock observation and the statement snapshot are separate. An attempt may still be upstream or commit between observations. Neither `unconfirmed` nor `audit_visibility_unconfirmed` from the [post-commit lookup](../website-enquiry-intake/tests/native/receipt-reference.sql) proves absence.
+
+## Verify the current CRM fields
+
+Use a new read-only snapshot on the verified primary after the attempt. Run the [receipt and audit lookup](../website-enquiry-intake/tests/native/receipt-reference.sql) and [current field comparison](current-fields.sql) together under the approved observer scope. Bind the original UUID to both and the independent PostgreSQL digest above as `$2` to the second. The comparison uses PostgreSQL 16 or later and returns a status only. Its [original SQL](https://github.com/dalbirrahala-byte/free-energy-help-ai-os/pull/133#issuecomment-7122948766) has SHA-256 `a35dbe1d300210c3a4a4afb933eaddbd18ee13cd649626a85befccc4c0cb7837`.
+
+Require both `correlated` and `original_and_current_payload_fields_match`. A receipt can stay correlated after a lead is edited. A digest match can coexist with a conflicting audit. Hold any other result or error for read-only reconciliation. The separate lead ID, Inbox and dispatch checks in step 4 still apply.
