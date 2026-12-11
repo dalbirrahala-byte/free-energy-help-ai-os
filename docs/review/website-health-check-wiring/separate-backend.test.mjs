@@ -183,3 +183,18 @@ for (const created of [true, false]) {
     : ['existing dedicated row']);
 }
 console.log('PASS lost claim acknowledgement holds CRM transport and repeat delivery');
+
+// The email helper must not clear an uncertain claim, mark it sent or reset mail.
+const store = await import(new URL('./lib/health-check-store.ts', server));
+assert.equal(row.crmStatus, 'uncertain');
+const heldRow = structuredClone(row);
+for (const [column, status] of [
+  ['crmStatus', 'pending'], ['crmStatus', 'sent'], ['crmStatus', 'failed'],
+  ['ownerEmailStatus', 'pending'], ['visitorEmailStatus', 'uncertain'],
+]) {
+  assert.deepEqual(await store.updateDeliveryStatus(submissionId, column, status),
+    {ok:false, code:'invalid_email_update'});
+  assert.deepEqual(row, heldRow);
+}
+assert.equal('getPendingOnlyCrmEnquiries' in store, false);
+console.log('PASS dedicated email updates cannot change CRM state or reset mail, no bulk pending selector');

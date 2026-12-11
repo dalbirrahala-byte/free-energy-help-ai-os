@@ -43,6 +43,13 @@ when the website row says sent. Never replay either case. A runtime binding need
 separate review and authority for its target, identity, transport and rollback.
 Keep the disabled export on rollback and reconcile outstanding references read-only.
 
+The dedicated store accepts only sent or failed outcomes for owner and
+visitor mail. Its email helper rejects CRM status writes. The committed
+attempt store owns CRM transitions. The dedicated module omits the shared
+store’s bulk pending lookup because the table also holds older enquiries
+and rows where owner notification failed. Never use pending status to
+select enquiries for delivery.
+
 ### Verify the generated handlers against disposable databases
 
 In the PR #133 native MySQL job, `quote-duplicate.test.mjs` runs

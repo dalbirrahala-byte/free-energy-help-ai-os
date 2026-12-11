@@ -35,3 +35,88 @@
 +  const crmOutcome = await handoff(
      submissionId, isNew, row.crmStatus, () => enquiryRowToCrmPayload(row),
    );
+--- a/enquiry-store.candidate.ts
++++ b/enquiry-store.candidate.ts
+@@ -6,6 +6,6 @@
+  * opened on the first actual database operation.
+  *
+- * All public functions return structured results and never throw — errors are
+- * caught and returned as { ok: false, code, error }.
++ * Check the result of each write. A malformed saved answer can also make
++ * payload reconstruction throw. Keep that reference on hold.
+  */
+
+@@ -16,7 +16,7 @@
+ // ── Delivery status type ──────────────────────────────────────────────────────
+
+-export type DeliveryStatus = 'pending' | 'sent' | 'failed' | 'uncertain';
+-
+-export type DeliveryColumn = 'ownerEmailStatus' | 'visitorEmailStatus' | 'crmStatus';
++export type DeliveryStatus = 'sent' | 'failed';
++
++export type DeliveryColumn = 'ownerEmailStatus' | 'visitorEmailStatus';
+
+ // ── Lazy DB accessor ──────────────────────────────────────────────────────────
+@@ -142,9 +142,10 @@
+
+ export type UpdateStatusResult =
++  | { ok: false; code: 'invalid_email_update' }
+   | { ok: true }
+   | { ok: false; code: 'db_error'; error: string };
+
+ /**
+- * Update a single delivery-status column for an enquiry row.
++ * Record an email outcome. Only the committed attempt store may advance CRM status.
+  * Uses the submissionId as the lookup key.
+  */
+@@ -154,4 +155,8 @@
+   status: DeliveryStatus,
+ ): Promise<UpdateStatusResult> {
++  if ((column !== 'ownerEmailStatus' && column !== 'visitorEmailStatus') ||
++      (status !== 'sent' && status !== 'failed')) {
++    return { ok: false, code: 'invalid_email_update' };
++  }
+   try {
+     const db = await getDb();
+@@ -167,39 +172,6 @@
+ }
+
+-// ── getPendingOnlyCrmEnquiries ───────────────────────────────────────────────
+-
+-export type GetPendingResult =
+-  | { ok: true; rows: EnquiryRow[] }
+-  | { ok: false; code: 'db_error'; error: string };
+-
+-/**
+- * Return enquiries where crmStatus is exactly 'pending'.
+- *
+- * Historical pending rows lack verified form purpose. Listing a row never authorises replay.
+- *
+- * 'uncertain' rows (5xx / timeout) are intentionally excluded: their outcome
+- * is unknown and they must be reconciled manually before retrying to avoid
+- * duplicate CRM entries.
+- */
+-export async function getPendingOnlyCrmEnquiries(): Promise<GetPendingResult> {
+-  try {
+-    const db = await getDb();
+-    const rows = await db.select().from(enquiries)
+-      .where(eq(enquiries.crmStatus, 'pending'));
+-    return { ok: true, rows: rows as EnquiryRow[] };
+-  } catch (err) {
+-    const msg = err instanceof Error ? err.message : String(err);
+-    console.error('[enquiry-store] getPendingOnlyCrmEnquiries failed');
+-    return { ok: false, code: 'db_error', error: msg };
+-  }
+-}
+-
+-// ── enquiryRowToCrmPayload ────────────────────────────────────────────────────
+-
+-/**
+- * Reconstruct a CrmPayload from a stored EnquiryRow.
+- * Used by the retry endpoint to re-attempt CRM delivery without re-reading
+- * the original request body.
+- */
++// Map one saved row for the initial handoff or read-only receipt comparison.
++// Pending status alone never identifies an enquiry eligible for delivery.
+ export function enquiryRowToCrmPayload(row: EnquiryRow): CrmPayload {
+   return {
