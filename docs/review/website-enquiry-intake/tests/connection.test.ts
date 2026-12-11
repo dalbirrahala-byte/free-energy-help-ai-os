@@ -181,3 +181,63 @@ test('text accepted for CRM delivery is representable in PostgreSQL jsonb', asyn
   }
  }
 });
+
+test('an unsigned UTF-8 BOM changes the authenticated request bytes', async () => {
+ const original = request();
+ const altered = new Request(endpoint, {method:'POST', headers:original.headers,
+  body:Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(await original.arrayBuffer())])});
+ let saves = 0;
+ const receive = createReceiver({key, now:() => now, save:async () => {
+  saves++;
+  throw Error('must not persist altered bytes');
+ }});
+ assert.equal((await receive(altered)).status, 401);
+ assert.equal(saves, 0);
+});
+
+for (const [label, afterRead, status] of [
+ ['expired', () => now + 300001, 401],
+ ['clock moved backwards', () => now - 300001, 401],
+ ['clock unavailable', () => NaN, 503],
+ ['clock threw', () => {throw Error('PRIVATE_CLOCK_ERROR');}, 503],
+ ['inclusive limit', () => now + 300000, 201],
+] as const) {
+ test('signature after streamed upload: ' + label, async () => {
+  let complete = false, saves = 0;
+  const req = request();
+  const body = new ReadableStream<Uint8Array>({
+   pull(controller) {
+    controller.enqueue(Buffer.from(JSON.stringify(fixture())));
+    controller.close();
+    complete = true;
+   },
+  }, {highWaterMark:0});
+  Object.defineProperty(req, 'body', {value:body});
+  const receive = createReceiver({key, now:() => complete ? afterRead() : now, save:async p => {
+   saves++;
+   return {version:1, submissionId:p.submissionId, outcome:'created', leadId:'1'};
+  }});
+  const response = await receive(req);
+  assert.equal(complete, true);
+  assert.equal(response.status, status);
+  assert.equal(saves, status === 201 ? 1 : 0);
+  assert.ok(!(await response.text()).includes('PRIVATE_CLOCK_ERROR'));
+ });
+}
+
+test('oversized upload rejection does not wait for stream cleanup', async () => {
+ let cancelled = false, saves = 0;
+ const req = request();
+ Object.defineProperty(req, 'body', {value:new ReadableStream<Uint8Array>({
+  start(controller) {controller.enqueue(new Uint8Array(32769));},
+  cancel() {cancelled = true; return new Promise<void>(() => {});},
+ })});
+ const receive = createReceiver({key, now:() => now, save:async () => {
+  saves++;
+  throw Error('must not persist oversized body');
+ }});
+ const response = await Promise.race([receive(req), new Promise<null>(resolve => setImmediate(resolve, null))]);
+ assert.equal(response?.status, 413);
+ assert.equal(cancelled, true);
+ assert.equal(saves, 0);
+});
