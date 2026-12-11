@@ -251,9 +251,16 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
       console.log('# CRM detail rendered correlated website fields; missing ID and anonymous known-ID reads reached notFound');
       return id;
     }
+    const referenceQuery = read(new URL('../../../tests/native/receipt-reference.sql', import.meta.url));
+    async function checkReference(submissionId, expected) {
+      await admin.begin('read only', async tx => {
+        const rows = await tx.unsafe(referenceQuery, [submissionId]);
+        assert.deepEqual(rows.map(row => ({...row})), [{receipt_status:expected}]);
+      });
+    }
     // Fixture-only inspection. Keep both the payload and digest inside the comparison.
     async function inspectReceipt(payload) {
-      return admin.begin('read only', async tx => {
+      const receipt = await admin.begin('read only', async tx => {
         const rows = await tx`select
           r.payload_sha256 = encode(sha256(convert_to(${tx.json(payload)}::jsonb::text, 'UTF8')), 'hex') as matches,
           exists (select 1 from public.leads l where l.id = r.lead_id
@@ -264,8 +271,11 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
         assert(rows.length <= 1);
         return rows.length ? {...rows[0]} : null;
       });
+      await checkReference(payload.submissionId, receipt ? 'correlated' : 'unconfirmed');
+      return receipt;
     }
     async function verifyAbsent(submissionId) {
+      await checkReference(submissionId, 'unconfirmed');
       const [counts] = await admin`select
         (select count(*)::int from public.website_enquiry_receipts where submission_id=${submissionId}) as receipts,
         (select count(*)::int from public.leads where notes::jsonb->>'websiteSubmissionId'=${submissionId}) as leads,
@@ -275,9 +285,10 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
     async function verifyPostgrest(binary) {
       await verifyLeadFormRoutes(loadSource, requirePinned);
       const ids = ['9007199254740992', '9007199254740993', '9223372036854775807'];
+      const references = ids.map((_, i) => '00000000-0000-4000-8000-00000000092' + i);
       for (const [i, id] of ids.entries()) {
         await admin`select setval(pg_get_serial_sequence('public.leads','id'), ${id}::bigint, false)`;
-        const submissionId = '00000000-0000-4000-8000-00000000092' + i;
+        const submissionId = references[i];
         const receipt = await save({
           submissionId, submittedAt:'2030-01-01T00:00:00.000Z', businessName:'REST fixture ' + id,
           contactName:'Synthetic contact', email:'fixture@example.invalid', phone:null, meterNumbers:null,
@@ -297,7 +308,7 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
           assert(matching[0].includes(`>REST fixture ${id}<`));
           const detail = await renderDetail(tx, id);
           assert(detail.includes(`>REST fixture ${id}<`));
-          assert(detail.includes('00000000-0000-4000-8000-00000000092' + index));
+          assert(detail.includes(references[index]));
           assert(detail.includes('read-only mode'));
           assert.doesNotMatch(detail, /<form\b/);
         }
@@ -310,6 +321,20 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
       console.log('# CRM list links and read-only detail pages retain all three exact receipt IDs');
       execFileSync('/usr/bin/python3', ['verify-postgrest.py', binary, directory, ...ids],
         {env:{}, timeout:40000, stdio:'inherit'});
+
+      // After the final UI check, change only the first disposable lead, then its audit.
+      const [reference] = references;
+      await checkReference(reference, 'correlated');
+      const edited = await admin`update public.leads set lead_source='Referral'
+        where id=${ids[0]}::bigint and lead_source='Website' returning 1`;
+      assert.equal(edited.length, 1);
+      await checkReference(reference, 'receipt_matches_current_source_differs');
+      await checkReference(references[1], 'correlated');
+      const incomplete = await admin`update public.audit_log set metadata=metadata-'source'
+        where correlation_id=${reference}::uuid and action='website_enquiry_received' returning 1`;
+      assert.equal(incomplete.length, 1);
+      await checkReference(reference, 'unconfirmed');
+      console.log('# Read-only receipt lookup distinguishes edited source, adjacent lead and incomplete audit');
     }
     return {save, fixtureClient, inspectReceipt, verifyLead, verifyAbsent, verifyPostgrest, close};
   } catch (error) { await close(); throw error; }

@@ -107,7 +107,17 @@ receipts/leads/audits and uncertain references. No destructive down migration.
 
 Add `--reference-check` to the native harness command above to run the isolated readback scenarios. The fixture prepares `receipt-reference.sql` with one UUID parameter and executes each lookup inside a read-only transaction. An independent session observes the reference before and after commit, after rollback, and with contradictory audit evidence. It checks that the ordinary authenticated role still gets an access error.
 
-The query returns one status. `correlated` requires a visible receipt, its linked Website lead, and exactly one visible website-received audit for that reference which names that lead, records success, and carries the website source and the same submission UUID in its audit metadata. `unconfirmed` calls for further reconciliation. Row visibility affects both outcomes. The query reads identifiers, the lead source, audit status and two audit metadata keys without selecting enquiry text, contact fields, notes or a payload digest. Field correctness, CRM screen visibility and the two emails require separate evidence. A custodian must verify the intended target, existing reference and a read scope covering these checks before any hosted lookup. Treat a permissions error as an access blocker.
+The query returns a single status. A match requires a visible receipt, its linked lead and exactly one visible website-received audit naming that lead, recording success and carrying the website source and the same submission UUID in its metadata.
+
+| Status | Interpretation and next step |
+| --- | --- |
+| `correlated` | The evidence matches and the current lead source is Website. Verify the saved fields and CRM screen separately. |
+| `receipt_matches_current_source_differs` | The evidence matches but the current source differs or is null. Hold and investigate the source history without rewriting it. |
+| `unconfirmed` | The evidence is missing, incomplete or inconsistent. Hold and reconcile visibility and provenance. This cannot prove the enquiry was never saved. |
+
+No result authorises replay or clears an uncertain attempt. Row visibility affects every outcome. A custodian must verify the intended target, known reference and sufficient read scope before any hosted lookup. Treat a permissions error as an access blocker. The query omits contact fields, enquiry text, notes and the payload digest. Payload equality, CRM Inbox visibility and both emails require separate evidence.
+
+The disposable MySQL/PostgreSQL integration fixture runs this same lookup after simulated delivery outcomes, including a lost commit reply. Its final check changes a synthetic lead source, verifies the neighbouring lead still matches and removes the original audit source marker to verify the hold.
 
 ### Comparing the durability settings used by the recovery fixture
 
