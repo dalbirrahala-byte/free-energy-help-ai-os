@@ -253,3 +253,29 @@ for (const scenario of ['redirected', 'wrong-content-type']) {
     }
   });
 }
+
+for (const [status, outcome] of [[201, 'created'], [200, 'duplicate']]) {
+ const fields = '"version":1,"submissionId":"' + id + '","outcome":"' + outcome + '","leadId":"1"';
+ function reply(body) {
+  return setup({response: () => new Response(body, {status, headers: {'content-type':'application/json'}})});
+ }
+ for (const extra of [
+  '"submissionId":"00000000-0000-4000-8000-000000000002"',
+  '"submission\\u0049d":"00000000-0000-4000-8000-000000000002"',
+  '"outcome":"conflict"', '"version":2', '"leadId":"2"', '"leadId":"1"',
+ ]) {
+  test(status + ' repeated receipt field stays held: ' + extra, async () => {
+   const s = reply('{' + extra + ',' + fields + '}');
+   assert.equal(await call(s), 'reconcile');
+   assert.equal(s.status, 'uncertain');
+   assert.deepEqual(s.events, ['claim', 'transport']);
+   assert.equal(await call(s, false, 'uncertain'), 'held');
+   assert.equal(s.transports, 1);
+  });
+ }
+ test(status + ' unique receipt fields allow whitespace, reordered keys and JSON escapes', async () => {
+  const s = reply('{\n "leadId" : "1", "outcome":"' + outcome + '", "submission\\u0049d":"' + id + '", "version":1 }');
+  assert.equal(await call(s), 'sent');
+  assert.deepEqual(s.events, ['claim', 'transport', 'finish']);
+ });
+}

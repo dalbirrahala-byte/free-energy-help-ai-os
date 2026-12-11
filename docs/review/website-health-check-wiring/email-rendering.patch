@@ -1,0 +1,61 @@
+--- a/quote-held.ts
++++ b/quote-held.ts
+@@ -341,2 +341,7 @@
+
++function htmlText(value: string): string {
++  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
++    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
++}
++
+ function buildOwnerEmailHtml(d: OwnerEmailData): string {
+@@ -354,4 +359,4 @@
+         <h1 style="color:#fff;font-size:22px;margin:0;font-family:Outfit,Arial,sans-serif;">⚡ New Quote Request</h1>
+-        <p style="color:#94A3B8;margin:6px 0 0;font-size:14px;">Free Energy Help Ltd — received ${d.submittedAtDisplay}</p>
+-        <p style="color:#64748B;margin:4px 0 0;font-size:12px;">Ref: ${d.submissionId}</p>
++        <p style="color:#94A3B8;margin:6px 0 0;font-size:14px;">Free Energy Help Ltd — received ${htmlText(d.submittedAtDisplay)}</p>
++        <p style="color:#64748B;margin:4px 0 0;font-size:12px;">Ref: ${htmlText(d.submissionId)}</p>
+       </div>
+@@ -359,11 +364,11 @@
+         <table style="width:100%;border-collapse:collapse;font-size:14px;">
+-          <tr><td style="padding:10px 0;color:#64748B;width:160px;vertical-align:top;">Business Name</td><td style="padding:10px 0;font-weight:600;color:#0A1628;">${d.businessName}</td></tr>
+-          <tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Contact Name</td><td style="padding:10px 0;font-weight:600;color:#0A1628;">${d.contactName}</td></tr>
+-          <tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Email</td><td style="padding:10px 0;"><a href="mailto:${d.email}" style="color:#0066FF;">${d.email}</a></td></tr>
+-          ${d.phone ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Phone</td><td style="padding:10px 0;"><a href="tel:${d.phone}" style="color:#0066FF;">${d.phone}</a></td></tr>` : ''}
++          <tr><td style="padding:10px 0;color:#64748B;width:160px;vertical-align:top;">Business Name</td><td style="padding:10px 0;font-weight:600;color:#0A1628;">${htmlText(d.businessName)}</td></tr>
++          <tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Contact Name</td><td style="padding:10px 0;font-weight:600;color:#0A1628;">${htmlText(d.contactName)}</td></tr>
++          <tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Email</td><td style="padding:10px 0;"><a href="mailto:${encodeURIComponent(d.email).replace(/%40/g, '@')}" style="color:#0066FF;">${htmlText(d.email)}</a></td></tr>
++          ${d.phone ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Phone</td><td style="padding:10px 0;"><a href="tel:${encodeURIComponent(d.phone).replace(/%2B/g, '+')}" style="color:#0066FF;">${htmlText(d.phone)}</a></td></tr>` : ''}
+           <tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">SMS consent</td><td style="padding:10px 0;color:#0A1628;">${d.smsConsentNorm === 'yes' ? '✅ Yes' : d.smsConsentNorm === 'no' ? '❌ No' : '— not answered'}</td></tr>
+-          ${d.meterNumbers ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">MPAN / MPRN</td><td style="padding:10px 0;color:#0A1628;">${d.meterNumbers}</td></tr>` : ''}
+-          ${d.currentSupplier ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Current Supplier</td><td style="padding:10px 0;color:#0A1628;">${d.currentSupplier}</td></tr>` : ''}
+-          ${d.message ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Message</td><td style="padding:10px 0;color:#0A1628;white-space:pre-wrap;">${d.message}</td></tr>` : ''}
+-          ${attrParts ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Attribution</td><td style="padding:10px 0;color:#0A1628;font-size:12px;">${attrParts}</td></tr>` : ''}
++          ${d.meterNumbers ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">MPAN / MPRN</td><td style="padding:10px 0;color:#0A1628;">${htmlText(d.meterNumbers)}</td></tr>` : ''}
++          ${d.currentSupplier ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Current Supplier</td><td style="padding:10px 0;color:#0A1628;">${htmlText(d.currentSupplier)}</td></tr>` : ''}
++          ${d.message ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Message</td><td style="padding:10px 0;color:#0A1628;white-space:pre-wrap;">${htmlText(d.message)}</td></tr>` : ''}
++          ${attrParts ? `<tr style="border-top:1px solid #E2E8F0;"><td style="padding:10px 0;color:#64748B;vertical-align:top;">Attribution</td><td style="padding:10px 0;color:#0A1628;font-size:12px;">${htmlText(attrParts)}</td></tr>` : ''}
+         </table>
+@@ -371,5 +376,5 @@
+       <div style="background:#fff;padding:20px 32px;border:1px solid #E2E8F0;border-top:none;border-radius:0 0 12px 12px;">
+-        <a href="mailto:${d.email}?subject=Re: Your energy quote request — ${encodeURIComponent(d.businessName)}"
++        <a href="mailto:${encodeURIComponent(d.email).replace(/%40/g, '@')}?subject=Re: Your energy quote request — ${encodeURIComponent(d.businessName)}"
+            style="display:inline-block;background:#0066FF;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px;">
+-          Reply to ${d.contactName}
++          Reply to ${htmlText(d.contactName)}
+         </a>
+@@ -394,5 +399,5 @@
+     d.currentSupplier ? `Current Supplier: ${d.currentSupplier}` : '',
+     d.message         ? `Message:\n${d.message}`                 : '',
+-    (d.utmSource || d.gclid || d.fbclid)
++    (d.utmSource || d.utmMedium || d.utmCampaign || d.gclid || d.fbclid)
+       ? `Attribution:      ${[d.utmSource, d.utmMedium, d.utmCampaign, d.gclid ? `gclid:${d.gclid}` : '', d.fbclid ? `fbclid:${d.fbclid}` : ''].filter(Boolean).join(' / ')}`
+       : '',
+@@ -405,6 +410,6 @@
+       <div style="background:linear-gradient(135deg,#0A1628 0%,#0d1f35 100%);padding:28px 32px;border-radius:12px 12px 0 0;">
+-        <h1 style="color:#fff;font-size:22px;margin:0;font-family:Outfit,Arial,sans-serif;">⚡ Thanks, ${d.contactName}!</h1>
++        <h1 style="color:#fff;font-size:22px;margin:0;font-family:Outfit,Arial,sans-serif;">⚡ Thanks, ${htmlText(d.contactName)}!</h1>
+       </div>
+       <div style="background:#F8FAFC;padding:28px 32px;border:1px solid #E2E8F0;border-top:none;border-radius:0 0 12px 12px;">
+-        <p style="margin:0 0 16px;font-size:15px;line-height:1.6;">We've received your quote request for <strong>${d.businessName}</strong> and one of our energy consultants will be in touch shortly.</p>
++        <p style="margin:0 0 16px;font-size:15px;line-height:1.6;">We've received your quote request for <strong>${htmlText(d.businessName)}</strong> and one of our energy consultants will be in touch shortly.</p>
+         <p style="margin:0 0 16px;font-size:15px;line-height:1.6;">In the meantime, if you have any questions you can call us directly:</p>

@@ -22,7 +22,12 @@ async function readResponseBody(res:Response, signal:AbortSignal): Promise<unkno
   void reader.cancel().catch(()=>{});
   throw e;
  }finally{signal.removeEventListener('abort',stopReading);reader.releaseLock();}
- return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+ const text = new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));
+ // JSON.parse keeps only the last occurrence of a repeated name. A v1 receipt
+ // has four scalar fields and no valid key or value contains a colon. Each
+ // extra member adds a separator even when its name uses JSON escapes.
+ if (text.match(/:/g)?.length !== 4) throw Error('receipt_field_count');
+ return JSON.parse(text);
 }
 /** Compatible result flags for the reviewed Airo quote block; never retries. */
 export async function deliver(payload:Payload,deps:ClientDependencies):Promise<DeliveryResult>{

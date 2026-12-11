@@ -12,7 +12,7 @@ git -C /path/to/disposable-airo-checkout apply --check "$PWD/feh-health-check.pa
 The generated patch contains new files only. Inspect it alongside the complete editable draft. It retains the existing shared quote handler, store and schema. The dedicated handler has a separate store and table mapping, uses the existing website database client and email adapter, and imports the archived disabled CRM handoff. No website schema migration is included. Confirm the physical website table supports the new mapping before release. Reconcile any path collision before applying a patch in a disposable draft. The archived and published website revisions may differ.
 
 - In `src/server/entry.ts`, preserve `POST /api/quote` and add `POST /api/health-check/quote` bound to `verifiedEnquiry` from the new `./api/health-check/POST` module.
-- In `src/pages/business-energy-health-check.tsx`, change that form's fetch URL to `/api/health-check/quote`. Preserve its request body, UUID, confirmation handling and optional SMS choice.
+- In `src/pages/business-energy-health-check.tsx`, preserve validation, the four submitted answers and the visitor’s optional SMS choice. For the browser integration, replace the old UUID allocation, hold write and fetch with one call to `submitHealthCheckQuote`. Follow the caller and rollback steps below.
 - Keep `postcode`, `energyType`, `contractEnd` and `annualSpend` in the existing `businessAnswers` projection. The candidate's `business_answers` column is a website schema prerequisite. Review its presence and compatibility on the actual draft schema. Use disposable data for regression checks.
 - Apply these changes to the unpublished draft. Return the exact source SHAs and changed files for independent review. Runtime receiver approval and a scoped readback of an existing synthetic reference are separate gates.
 
@@ -21,6 +21,8 @@ The exported `wireHealthCheck(entry, healthCheckForm)` applies the two routing e
 ```sh
 python3 docs/review/website-enquiry-intake/tests/deny-network.py "$(command -v node)" docs/review/website-health-check-wiring/wire-health-check.test.mjs
 ```
+
+`verify-draft.py` checks a comparison containing those two routing edits and the exact backend additions. Run it on that intermediate snapshot. It can pass with the original browser submission logic still in place. Review the completed browser integration separately on the full editable draft.
 
 ## Check the editable draft before changing its route
 
@@ -43,6 +45,8 @@ The earlier seven-case combined integration fixture models the two routes with n
 ## Keep one reference for the Health Check form
 
 The route-only comparison covers the fetch URL and four field mappings. For the editable Airo draft, use the archived `submitHealthCheckQuote(body, dependencies)` browser helper in the Health Check submit handler. Keep the existing form validation and body fields, including `source: 'health-check-form'`. Give the helper the tab’s session storage, UUID generator and same-origin POST transport. It owns reference allocation and posts to the dedicated handler. Read `readHealthCheckAttempt(storage)` on mount. Show the stored reference for a held or saved enquiry. Treat a held result as requiring reconciliation and an unavailable result as blocked. A saved result confirms the website receipt. The CRM delivery state has its own receipt.
+
+Pass the existing conversion callback as `recordConversion`. Remove the caller’s pre-submit `writeAttempt`, success-path `clearAttempt()` and second conversion call. Leaving the old pre-write in place can block the first submission. Clearing the marker after success removes the earlier form’s protection on rollback. [Offline caller checks](https://github.com/dalbirrahala-byte/free-energy-help-ai-os/pull/133#issuecomment-7156657159).
 
 Verify the actual draft component with two overlapping events and a same-tab reload after a lost reply. Check that the owner notification and visitor acknowledgement each run once and that the four answers reach the same CRM reference. For a rollback, restore the previous form and route together and retain all held references for read-only reconciliation.
 

@@ -40,7 +40,11 @@ const database = {
   update: () => ({set: changes => ({where: async () => Object.assign(row, changes)})}),
 };
 
-globalThis.stageFixture = {sharedStore, database, mail: msg => events.push(msg.to)};
+const messages = [];
+globalThis.stageFixture = {sharedStore, database, mail: message => {
+  messages.push(message);
+  events.push(message.to);
+}};
 const mocks = new Map([
   ['@/server/email.js', 'export const sendEmail = globalThis.stageFixture.mail'],
   ['@/lib/phone.js', 'export const TEL1="fixture", TEL1_HREF="fixture"'],
@@ -75,9 +79,10 @@ const importsResolved = wired.entry.replace(/from "([^"]+)"/g, (_, p) => 'from "
 await import('data:text/javascript,' + encodeURIComponent(importsResolved));
 assert.equal(routes.size, 2);
 const answers = {postcode:'TEST', energyType:'fixture', contractEnd:'fixture date', annualSpend:'fixture band'};
-const base = {businessName:'Fixture Ltd', contactName:'Fixture', email:'visitor@example.invalid'};
+const base = {businessName:'Example &copy; Workshop', contactName:'Fictional &amp; Contact', email:'visitor@example.invalid'};
 for (const [path,store,tail] of [['/api/quote','shared store','401'], ['/api/health-check/quote','dedicated store','402']]) {
   events.length=0;
+  messages.length=0;
   const id='00000000-0000-4000-8000-000000000'+tail;
   const res = {status(n){this.code=n;return this;}, json(body){this.body=body;return this;}};
   await routes.get(path)({body:{...base,...answers,submissionId:id}},res);
@@ -86,6 +91,13 @@ for (const [path,store,tail] of [['/api/quote','shared store','401'], ['/api/hea
   assert.deepEqual(events,[store,'owner@example.invalid','visitor@example.invalid']);
   if(path==='/api/quote') assert.equal(row,undefined);
   else {
+    const [owner, visitor] = messages;
+    for (const message of [owner, visitor]) {
+      assert.ok(message.html.includes('Example &amp;copy; Workshop'), 'business name must render literally');
+      assert.ok(message.html.includes('Fictional &amp;amp; Contact'), 'contact name must render literally');
+      assert.ok(message.text.includes(base.businessName));
+      assert.ok(message.text.includes(base.contactName));
+    }
     assert.deepEqual(JSON.parse(row.businessAnswers), answers);
     assert.equal(row.crmStatus,'pending');
     assert.equal(row.smsConsent,null);
@@ -115,3 +127,24 @@ for (const [changes, expectedStatus] of [
   assert.deepEqual(row,expected);
 }
 console.log('PASS exact repeat after time advanced and four conflicting repeats, original row and email counts preserved');
+
+for (const [index, attribution] of [
+  {utmMedium:'fixture-medium'},
+  {utmCampaign:'fixture-campaign'},
+  {utmMedium:'fixture-medium', utmCampaign:'fixture-campaign'},
+].entries()) {
+  const submissionId = '00000000-0000-4000-8000-00000000041' + index;
+  const res = {status(n){this.code=n;return this;}, json(body){this.body=body;return this;}};
+  events.length = 0;
+  messages.length = 0;
+  await routes.get('/api/health-check/quote')({body:{...base, ...answers, ...attribution, submissionId}}, res);
+  assert.equal(res.code, 201);
+  assert.equal(res.body.submissionId, submissionId);
+  assert.deepEqual(events, ['dedicated store', 'owner@example.invalid', 'visitor@example.invalid']);
+  const [owner] = messages;
+  for (const marker of Object.values(attribution)) {
+    assert.ok(owner.html.includes(marker), 'owner HTML missing ' + marker);
+    assert.ok(owner.text.includes(marker), 'owner plain text missing ' + marker);
+  }
+}
+console.log('PASS medium and campaign attribution in both owner email formats');

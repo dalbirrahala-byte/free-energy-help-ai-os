@@ -1,4 +1,4 @@
-"""Check the two recorded Airo commits against the reviewed Health Check package."""
+"""Check two Airo commits for the intermediate route edits and exact backend additions."""
 import argparse
 import re
 import runpy
@@ -57,7 +57,8 @@ def check(repo, base, draft, node, compiler):
                 file.write_bytes(source)
                 files.append(file)
         subprocess.run([node, HERE / "verify-applied.mjs", compiler, *files], check=True)
-    print("PASS exact Airo draft:", base, "->", draft)
+    print("PASS intermediate route edits and backend additions:", base, "->", draft)
+    print("Browser submission and rollback behaviour require separate verification.")
 
 
 if __name__ == "__main__":
