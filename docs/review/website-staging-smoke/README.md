@@ -24,7 +24,20 @@ The rehearsal uses an in-process receiver, disposable PostgreSQL-compatible stor
 ## Hosted handoff
 
 1. The CRM maintainer records the private receiver address, reviewed and deployed revision, isolated database identifier, existing scoped receipt and Inbox observer, and evidence of disabled provider dispatch. Confirm the protected route review before setting up the target. Keep connection strings and keys out of GitHub. Source review alone does not identify an environment.
-2. Assign one executor for this reference. Check the handoff for any previous or in-flight attempt. Use scoped read-only access on the intended primary to confirm the reference is absent before the first attempt. Neither `unconfirmed` nor `audit_visibility_unconfirmed` from the [receipt lookup](../website-enquiry-intake/tests/native/receipt-reference.sql) proves absence. If row filtering could hide relevant records, hold for scoped custodian evidence. An existing row, ambiguous history, missing visibility, or conflicting executor holds execution for reconciliation.
+2. Assign one executor. Reconcile the handoff and attempt ledger with the maintainer. Any possible prior start, conflicting executor or ambiguous history requires read-only reconciliation, even after a rollback or an empty result. Before the first attempt, have the authorised observer check the reserved reference on the isolated primary as described below.
 3. With the private setup verified, that executor records the start against the reserved reference and submits the exact fictional JSON once through the authenticated direct receiver. Use the reviewed server-side signing path. Keep the public form, mail, SMS and advertising systems out of the test. No automatic retries or redirects.
 4. Record the HTTP outcome and returned reference and lead ID. Use a separate scoped read to match the committed receipt, exact payload digest, lead ID and intake audit. An authorised operator opens that same lead in the staging CRM Inbox and verifies its four answers. Record only redacted identifiers, pass/fail results and the absence of dispatch from scoped staging evidence.
 5. After a timeout, lost reply or inconsistent result, retain the original reference and reconcile read-only. Close the one-request test path after the exercise, preserving its evidence. A successful direct check proves the staging CRM leg. The published website and its two emails require their own end-to-end verification.
+
+## Check for prior evidence
+
+Use the [status-only query](../website-enquiry-intake/tests/native/prior-evidence.sql) with the reserved UUID bound as `$1` in a fresh `READ COMMITTED READ ONLY` transaction. Confirm the destination independently. Stop on errors, unexpected results or insufficient visibility. Seek scoped custodian evidence without expanding access.
+
+| Result | Action |
+| --- | --- |
+| `hold_context` or `hold_visibility` | Resolve the reference, transaction, primary or row visibility issue with the custodian. |
+| `hold_prior_evidence` | Reconcile the receipt or audit read-only, including any partial evidence. |
+| `hold_in_flight` | The matching advisory lock may indicate an active intake. Hold and reconcile with the executor. |
+| `no_receipt_or_audit_in_snapshot` | Neither row was visible and no matching lock was observed. Check the independent ledger and exclusive assignment. This result alone never permits a request. |
+
+The lock check follows the reviewed ingestion function’s UUID hash. A collision can cause a conservative hold. Lock observation and the statement snapshot are separate. An attempt may still be upstream or commit between observations. Neither `unconfirmed` nor `audit_visibility_unconfirmed` from the [post-commit lookup](../website-enquiry-intake/tests/native/receipt-reference.sql) proves absence.

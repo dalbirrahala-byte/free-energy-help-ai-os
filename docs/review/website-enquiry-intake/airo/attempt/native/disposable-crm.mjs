@@ -336,8 +336,69 @@ export async function startCrm(mysqlSocket, postgres, requirePinned) {
         (select count(*)::int from public.audit_log where correlation_id=${submissionId} and action='website_enquiry_received') as audits`;
       assert.deepEqual({...counts}, {receipts:0, leads:0, audits:0});
     }
+    async function verifyPriorEvidence() {
+      const query = read(new URL('../../../tests/native/prior-evidence.sql', import.meta.url));
+      const committed = '00000000-0000-4000-8000-000000000872';
+      const aborted = '00000000-0000-4000-8000-000000000873';
+      const empty = 'no_receipt_or_audit_in_snapshot';
+      async function check(tx, id, expected) {
+        const rows = await tx.unsafe(query, [id]);
+        assert.deepEqual(rows.map(row => ({...row})), [{reference_check:expected}]);
+      }
+      const fresh = (id, expected) => admin.begin('read only', tx => check(tx, id, expected));
+      await check(admin, committed, 'hold_context');
+      await fresh(null, 'hold_context');
+      await assert.rejects(admin.begin('read only', async tx => {
+        await tx`set local role authenticated`;
+        await tx.unsafe(query, [committed]);
+      }), {code:'42501'});
+
+      const writer = open('fixture_ingestor');
+      const observer = open('postgres');
+      async function ingest(tx, submissionId) {
+        const payload = {
+          submissionId, submittedAt:'2030-01-01T00:00:00.000Z', businessName:'Snapshot fixture',
+          contactName:'Synthetic contact', email:'fixture@example.invalid', phone:null, meterNumbers:null,
+          currentSupplier:null, message:null, smsConsent:null, sourcePage:null,
+          attribution:{utmSource:null, utmMedium:null, utmCampaign:null, utmContent:null, utmTerm:null, gclid:null, fbclid:null},
+        };
+        const [row] = await tx`select public.ingest_website_enquiry(${tx.json(payload)}::jsonb) as receipt`;
+        assert.equal(row.receipt.outcome, 'created');
+        assert.equal(row.receipt.submissionId, submissionId);
+        // The writer has a result but no other session can see the rows yet.
+        await checkReference(submissionId, 'unconfirmed');
+        await fresh(submissionId, 'hold_in_flight');
+      }
+      try {
+        await observer.begin('isolation level repeatable read read only', async stale => {
+          const visible = async () => (await stale`select exists (
+            select 1 from public.website_enquiry_receipts where submission_id=${committed}::uuid
+          ) as found`)[0].found;
+          assert.equal(await visible(), false);
+          await writer.begin(async tx => {
+            await ingest(tx, committed);
+            await fresh(aborted, empty);
+          });
+          assert.equal(await visible(), false);
+          await check(stale, committed, 'hold_context');
+          await fresh(committed, 'hold_prior_evidence');
+          await checkReference(committed, 'correlated');
+        });
+        const rollback = new Error('fixture rollback');
+        await assert.rejects(writer.begin(async tx => {
+          await ingest(tx, aborted);
+          throw rollback;
+        }), error => error === rollback);
+        await fresh(aborted, empty);
+        await verifyAbsent(aborted);
+        console.log('# Prior evidence held matching in-flight intakes and stale snapshot, distinguished commit from rollback');
+      } finally {
+        await Promise.all([writer.end(), observer.end()]);
+      }
+    }
     async function verifyPostgrest(binary) {
       await verifyLeadFormRoutes(loadSource, requirePinned);
+      await verifyPriorEvidence();
       const ids = ['9007199254740992', '9007199254740993', '9223372036854775807'];
       const references = ids.map((_, i) => '00000000-0000-4000-8000-00000000092' + i);
       for (const [i, id] of ids.entries()) {
